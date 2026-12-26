@@ -183,12 +183,16 @@ private fun MusicApp() {
     var browseMode by rememberSaveable { mutableIntStateOf(0) }
     var collectionTitle by remember { mutableStateOf<String?>(null) }
     var collectionSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var statsReport by remember { mutableStateOf<String?>(null) }
+    var statsReport by remember { mutableStateOf<com.example.music.analysis.ListenReport?>(null) }
     var toolsOpen by remember { mutableStateOf(false) }
     var unlocked by rememberSaveable { mutableStateOf(false) }
     var pinInput by rememberSaveable { mutableStateOf("") }
+    var pinSetup by remember { mutableStateOf(false) }
+    var pinError by remember { mutableStateOf<String?>(null) }
     var nasOpen by remember { mutableStateOf(false) }
     var nasUrl by rememberSaveable { mutableStateOf("") }
+    var nasUser by rememberSaveable { mutableStateOf("") }
+    var nasPassword by rememberSaveable { mutableStateOf("") }
     var abArmed by remember { mutableStateOf(false) }
     var abStart by remember { mutableStateOf<Long?>(null) }
     var playlistPairs by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
@@ -282,6 +286,11 @@ private fun MusicApp() {
         visualMode = settings.defaultVisualMode
         playback.setSpeedPitch(settings.playbackSpeed, settings.playbackPitch)
         playback.applyAudioSettings()
+        if (settings.httpApiEnabled && settings.httpApiToken.isBlank()) {
+            scope.launch {
+                settingsStore.update { it.copy(httpApiToken = java.util.UUID.randomUUID().toString()) }
+            }
+        }
         app.startApiIfNeeded(settings.httpApiEnabled, settings.httpApiLan, settings.httpApiToken)
         if (settings.floatingLyrics && Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(context)) {
             context.startActivity(
@@ -547,11 +556,14 @@ private fun MusicApp() {
         }
         ordered.forEach { song -> loadLyrics(song, force = false, localOnly = true) }
         if (!settings.autoFetchLyrics) return@LaunchedEffect
-        ordered.forEach { song -> loadLyrics(song, force = false) }
+        library.firstOrNull { it.id == currentSong.id }?.let { loadLyrics(it, force = false) }
     }
 
     LaunchedEffect(currentEnrichment.lyrics, playbackState.positionMs, settings.floatingLyrics) {
-        if (!settings.floatingLyrics) return@LaunchedEffect
+        if (!settings.floatingLyrics) {
+            context.stopService(Intent(context, FloatingLyricsService::class.java))
+            return@LaunchedEffect
+        }
         val line = currentEnrichment.lyrics.getOrNull(
             activeLyricIndex(currentEnrichment.lyrics, playbackState.positionMs),
         )?.text.orEmpty()
@@ -569,12 +581,41 @@ private fun MusicApp() {
                 onValueChange = { pinInput = it },
                 onSubmit = {
                     scope.launch {
-                        val hash = pinInput.hashCode().toString()
-                        if (settingsStore.pinHash() == hash) unlocked = true else toast.show("PIN 不正确")
+                        if (com.example.music.security.PinHasher.verify(pinInput, settingsStore.pinHash())) {
+                            unlocked = true
+                            pinError = null
+                        } else {
+                            pinError = "PIN 不正确"
+                        }
                     }
                 },
+                error = pinError,
             )
         }
+        MochiToastHost(toast)
+        return
+    }
+
+    if (pinSetup) {
+        PinGate(
+            value = pinInput,
+            onValueChange = { pinInput = it },
+            onSubmit = {
+                scope.launch {
+                    if (pinInput.length < 4) {
+                        pinError = "PIN 至少 4 位"
+                    } else {
+                        settingsStore.setPinHash(com.example.music.security.PinHasher.hash(pinInput))
+                        pinSetup = false
+                        pinInput = ""
+                        pinError = null
+                        toast.show("已开启应用锁")
+                    }
+                }
+            },
+            error = pinError,
+            title = "设置 PIN",
+        )
         return
     }
 
@@ -618,6 +659,8 @@ private fun MusicApp() {
                 playback.playNext(currentSong.id)
                 toast.show("已设为下一首播放")
             },
+            onRemoveFromQueue = { idx -> playback.removeAt(idx) },
+            onClearQueue = { playback.clearQueue() },
             onAppend = {
                 playback.append(currentSong.id)
                 toast.show("已加入播放队列")
@@ -681,7 +724,11 @@ private fun MusicApp() {
                 when {
                     nasOpen -> NasForm(
                         url = nasUrl,
+                        user = nasUser,
+                        password = nasPassword,
                         onUrlChange = { nasUrl = it },
+                        onUserChange = { nasUser = it },
+                        onPasswordChange = { nasPassword = it },
                         onBack = { nasOpen = false },
                         onScan = {
                             scope.launch {
@@ -692,25 +739,33 @@ private fun MusicApp() {
                                 }
                                 val tracks = withContext(Dispatchers.IO) {
                                     if (root.startsWith("smb://")) {
-                                        NasSources.scanSmb(root, "", "", "nas")
+                                        NasSources.scanSmb(root, nasUser, nasPassword, "nas")
                                     } else {
-                                        NasSources.scanWebDav(root, "", "", "nas")
+                                        NasSources.scanWebDav(root, nasUser, nasPassword, "nas")
                                     }
                                 }
                                 val count = repository.addRemoteLibrary("nas", "NAS", if (root.startsWith("smb://")) "smb" else "webdav", root, tracks)
                                 library = repository.allSongs()
                                 nasOpen = false
-                                toast.show("已加入 NAS 曲库，$count 首")
+                                toast.show(if (count == 0) "没有扫到可播放曲目，请检查地址和账号" else "已加入 NAS 曲库，$count 首")
                             }
                         },
                     )
                     toolsOpen -> ToolsScreen(
                         songs = library,
-                        musicRoot = context.filesDir,
+                        musicRoot = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC),
                         onBack = { toolsOpen = false },
                         onMessage = { toast.show(it) },
                     )
-                    statsReport != null -> StatsScreen(statsReport!!, onBack = { statsReport = null })
+                    statsReport != null -> StatsScreen(
+                        report = statsReport!!,
+                        onBack = { statsReport = null },
+                        onExportCsv = {
+                            val file = File(context.filesDir, "kinako-stats.csv")
+                            file.writeText(statsReport!!.toCsv())
+                            toast.show("已导出 ${file.name}")
+                        },
+                    )
                     collectionTitle != null -> SongCollectionScreen(
                         title = collectionTitle!!,
                         songs = collectionSongs,
@@ -718,14 +773,14 @@ private fun MusicApp() {
                         onBack = { collectionTitle = null },
                     )
                     browseOpen -> when (browseMode) {
-                        1 -> ArtistsScreen(library) { artist ->
+                        1 -> ArtistsScreen(library, onOpenArtist = { artist ->
                             collectionTitle = artist
                             collectionSongs = library.filter { it.displayAlbumArtist == artist || it.artist == artist }
-                        }
-                        2 -> FoldersScreen(library) { folder ->
+                        }, onBack = { browseMode = 0 })
+                        2 -> FoldersScreen(library, onOpenFolder = { folder ->
                             collectionTitle = folder.substringAfterLast('/').ifBlank { folder }
                             collectionSongs = library.filter { it.folder == folder }
-                        }
+                        }, onBack = { browseMode = 0 })
                         3 -> PlaylistsScreen(
                             playlists = playlistPairs,
                             onOpen = { id ->
@@ -737,6 +792,14 @@ private fun MusicApp() {
                             onOpenSmart = { kind ->
                                 collectionTitle = kind.title
                                 collectionSongs = SmartPlaylists.builtin(kind, library)
+                            },
+                            onBack = { browseMode = 0 },
+                            onCreate = {
+                                scope.launch {
+                                    val name = "播放列表 ${playlistPairs.size + 1}"
+                                    repository.savePlaylist("pl-${System.currentTimeMillis()}", name, emptyList())
+                                    playlistPairs = repository.playlists().map { it.id to it.name }
+                                }
                             },
                         )
                         else -> BrowseHome(
@@ -785,7 +848,28 @@ private fun MusicApp() {
                                         missingCount = missingCount,
                                         duplicateCount = duplicateCount,
                                         onAddFolder = { folderLauncher.launch(null) },
-                                        onOpenStats = { statsReport = AudioAnalysis.stats(library) },
+                                        onOpenStats = {
+                                            statsReport = com.example.music.analysis.ListenReports.build(
+                                                library,
+                                                records.values,
+                                                java.util.TimeZone.getDefault(),
+                                                System.currentTimeMillis(),
+                                            )
+                                        },
+                                        onSleepSongs = { count ->
+                                            playback.setSleepTimer(0, count)
+                                            toast.show("将在播完 $count 首后暂停")
+                                        },
+                                        onOpenMissing = {
+                                            scope.launch {
+                                                collectionTitle = "缺失文件"
+                                                collectionSongs = repository.missing()
+                                            }
+                                        },
+                                        onOpenDuplicates = {
+                                            collectionTitle = "疑似重复"
+                                            collectionSongs = DuplicateDetector.groups(library).flatten()
+                                        },
                                         onOpenTools = { toolsOpen = true },
                                         onOpenBrowse = { browseOpen = true },
                                         onTogglePin = {
@@ -794,8 +878,7 @@ private fun MusicApp() {
                                                     settingsStore.setPinHash(null)
                                                     toast.show("已关闭应用锁")
                                                 } else {
-                                                    settingsStore.setPinHash("0000".hashCode().toString())
-                                                    toast.show("已开启应用锁，PIN 为 0000")
+                                                    pinSetup = true
                                                 }
                                             }
                                         },
@@ -890,6 +973,9 @@ private fun MusicApp() {
                                                     onSelectSong = { idx ->
                                                         library.getOrNull(idx)?.let { playSongs(library, it, openPlayer = false) }
                                                     },
+                                                    onOpenArtists = { browseOpen = true; browseMode = 1 },
+                                                    onOpenFolders = { browseOpen = true; browseMode = 2 },
+                                                    onOpenPlaylists = { browseOpen = true; browseMode = 3 },
                                                     onRequestPermission = ::requestLibraryAccess,
                                                     onRescan = { scanNonce += 1 },
                                                 )
@@ -955,16 +1041,18 @@ private fun PinGate(
     value: String,
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    error: String? = null,
+    title: String = "输入 PIN 解锁",
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF101114))
+            .background(Color(0xFF1A1612))
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("输入 PIN 解锁", color = Color.White)
+        Text(title, color = Color.White)
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
@@ -973,8 +1061,11 @@ private fun PinGate(
                 .background(Color.White.copy(alpha = 0.12f))
                 .padding(12.dp),
         )
+        if (!error.isNullOrBlank()) {
+            Text(error, color = Color(0xFFE8B4A0), modifier = Modifier.padding(top = 12.dp))
+        }
         Text(
-            "解锁",
+            "确认",
             color = Color.White,
             modifier = Modifier
                 .padding(top = 16.dp)
@@ -986,7 +1077,11 @@ private fun PinGate(
 @Composable
 private fun NasForm(
     url: String,
+    user: String,
+    password: String,
     onUrlChange: (String) -> Unit,
+    onUserChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
     onBack: () -> Unit,
     onScan: () -> Unit,
 ) {
@@ -1002,6 +1097,22 @@ private fun NasForm(
         BasicTextField(
             value = url,
             onValueChange = onUrlChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MochiTheme.colorScheme.surfaceContainerHigh)
+                .padding(12.dp),
+        )
+        BasicTextField(
+            value = user,
+            onValueChange = onUserChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MochiTheme.colorScheme.surfaceContainerHigh)
+                .padding(12.dp),
+        )
+        BasicTextField(
+            value = password,
+            onValueChange = onPasswordChange,
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MochiTheme.colorScheme.surfaceContainerHigh)
