@@ -2,21 +2,27 @@ package com.example.music
 
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,31 +35,51 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -261,7 +287,9 @@ fun PlayerScreen(
                         LyricsStage(
                             lines = lyrics,
                             activeIndex = activeLineIdx,
+                            currentMs = currentMs,
                             searching = enrichment.lyricsSource == LyricsSource.Searching,
+                            isPlaying = state.isPlaying,
                             onRetry = onRefetchMetadata,
                             onSeekToLine = { line ->
                                 if (durationMs > 0L) {
@@ -512,67 +540,248 @@ private fun Modifier.graphicsLayerScale(scale: Float): Modifier =
         scaleY = scale
     }
 
+private const val LyricFocusSpringStiffness = 157.91f
+private const val LyricCascadeSpringStiffness = 171.27f
+
+@Composable
+private fun animateLyricValue(
+    target: Float,
+    delayMs: Long,
+    rapid: Boolean,
+    reduceMotion: Boolean,
+    manualMode: Boolean,
+): Float {
+    val anim = remember { Animatable(target) }
+    LaunchedEffect(target, delayMs, rapid, reduceMotion, manualMode) {
+        if (reduceMotion) {
+            anim.snapTo(target)
+            return@LaunchedEffect
+        }
+        if (!manualMode && delayMs > 0L) delay(delayMs)
+        val spec = when {
+            manualMode -> tween<Float>(180, easing = LinearOutSlowInEasing)
+            rapid -> tween<Float>(140, easing = LinearOutSlowInEasing)
+            else -> spring(dampingRatio = 0.82f, stiffness = LyricFocusSpringStiffness)
+        }
+        anim.animateTo(target, spec)
+    }
+    return anim.value
+}
+
 @Composable
 private fun LyricLineRow(
     line: LyricLine,
-    active: Boolean,
-    distance: Int,
+    index: Int,
+    focus: Int,
+    hasActiveLine: Boolean,
+    manualMode: Boolean,
+    rapidFocus: Boolean,
+    reduceMotion: Boolean,
     blurEnabled: Boolean,
+    isWaiting: Boolean,
+    showIntroDots: Boolean,
+    interludeProgress: Float?,
+    isPlaying: Boolean,
+    fontSize: Float,
+    translationSize: Float,
+    contentWidth: Float,
+    cascadeOffset: Float,
     onClick: () -> Unit,
 ) {
-    val motion = spring<Float>(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
-    val targetScale = if (active) 1f else 0.94f
-    val targetAlpha = when {
-        active -> 1f
-        distance <= 1 -> 0.55f
-        distance == 2 -> 0.38f
-        else -> 0.28f
+    val distance = abs(index - focus)
+    val isFocus = distance == 0 && hasActiveLine
+    val visualDistance = if (hasActiveLine) distance else min(6, distance)
+    val isPast = hasActiveLine && index < focus
+    val opacityTarget = LyricsPresentation.rowOpacity(
+        distance = visualDistance,
+        hasActiveLine = hasActiveLine,
+        isPast = isPast,
+        isWaiting = isFocus && isWaiting,
+        manualMode = manualMode,
+    ).toFloat()
+    val blurTarget = LyricsPresentation.rowBlurRadius(
+        distance = visualDistance,
+        hasActiveLine = hasActiveLine,
+        isPast = isPast,
+        manualMode = manualMode,
+        blurEnabled = blurEnabled && !reduceMotion,
+    ).toFloat()
+    val scaleTarget = LyricsPresentation.rowScale(isFocused = isFocus, manualMode = manualMode).toFloat()
+    val stagger = if (manualMode || rapidFocus || visualDistance > 6 || reduceMotion) {
+        0L
+    } else {
+        LyricsPresentation.staggeredRowDelayMs(visualDistance)
     }
-    val scale by animateFloatAsState(targetValue = targetScale, animationSpec = motion, label = "lyricScale")
-    val alpha by animateFloatAsState(targetValue = targetAlpha, animationSpec = motion, label = "lyricAlpha")
-    val blurRadius = when {
-        !blurEnabled || active || Build.VERSION.SDK_INT < 31 -> 0.dp
-        distance <= 1 -> 0.6.dp
-        distance == 2 -> 1.8.dp
-        else -> 3.dp
+    val opacity = animateLyricValue(opacityTarget, stagger, rapidFocus, reduceMotion, manualMode)
+    val scale = animateLyricValue(scaleTarget, stagger, rapidFocus, reduceMotion, manualMode)
+    val blurRadius = animateLyricValue(blurTarget, stagger, rapidFocus, reduceMotion, manualMode)
+    val translationOpacity = LyricsPresentation.translationOpacity(
+        rowOpacity = opacity.toDouble(),
+        isFocused = isFocus,
+        isWaiting = isFocus && isWaiting,
+        manualMode = manualMode,
+    ).toFloat()
+    val lineGap = max(5f, fontSize * 0.15f)
+    val cascadeY = if (manualMode || reduceMotion || rapidFocus || isFocus || visualDistance > 6) {
+        0f
+    } else {
+        cascadeOffset * min(visualDistance * 0.34f, 1.5f)
     }
+    val canBlur = blurEnabled && Build.VERSION.SDK_INT >= 31 && blurRadius > 0.05f
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
+                transformOrigin = TransformOrigin(0f, 0.5f)
                 scaleX = scale
                 scaleY = scale
-                this.alpha = alpha
+                translationY = cascadeY
             }
-            .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
+            .then(if (canBlur) Modifier.blur(blurRadius.dp) else Modifier)
             .clickable(onClick = onClick)
-            .padding(vertical = 2.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.Start,
     ) {
-        Text(
-            text = line.text,
-            style = MochiTheme.textStyles.titleLarge.copy(
-                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-            ),
-            color = Color.White,
-        )
-        if (!line.translation.isNullOrBlank()) {
-            Text(
-                text = line.translation,
-                style = MochiTheme.textStyles.subhead.copy(
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+        Column(
+            modifier = Modifier
+                .widthIn(max = contentWidth.dp)
+                .padding(
+                    horizontal = LyricsPresentation.PillHorizontalInsetDp.dp,
+                    vertical = LyricsPresentation.PillVerticalInsetDp.dp,
                 ),
-                color = Color.White.copy(alpha = 0.78f),
+            verticalArrangement = Arrangement.spacedBy(lineGap.dp),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            if (showIntroDots) {
+                LyricInterludeDots(
+                    fontSize = fontSize,
+                    animated = isPlaying && !reduceMotion && !manualMode,
+                    progress = interludeProgress,
+                    modifier = Modifier.padding(bottom = max(4f, lineGap * 0.35f).dp),
+                )
+            }
+            Text(
+                text = line.text,
+                style = TextStyle(
+                    fontSize = fontSize.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = (fontSize * 1.16f).sp,
+                    textAlign = TextAlign.Start,
+                ),
+                color = Color.White.copy(alpha = opacity),
+            )
+            if (!line.translation.isNullOrBlank()) {
+                Text(
+                    text = line.translation,
+                    style = TextStyle(
+                        fontSize = translationSize.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = (translationSize * 1.28f).sp,
+                        textAlign = TextAlign.Start,
+                    ),
+                    color = Color.White.copy(alpha = translationOpacity),
+                )
+            }
+            if (isFocus && isWaiting) {
+                LyricInterludeDots(
+                    fontSize = fontSize,
+                    animated = isPlaying && !reduceMotion && !manualMode,
+                    progress = interludeProgress,
+                    modifier = Modifier.padding(top = max(2f, lineGap * 0.2f).dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricInterludeDots(
+    fontSize: Float,
+    animated: Boolean,
+    progress: Float?,
+    modifier: Modifier = Modifier,
+) {
+    val dotSize = (fontSize * 0.20f).coerceIn(6f, 12f)
+    val spacing = dotSize * 1.30f
+    if (!animated) {
+        Row(
+            modifier = modifier.height((dotSize * 1.9f).dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(3) {
+                Box(
+                    modifier = Modifier
+                        .size(dotSize.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.50f)),
+                )
+            }
+        }
+        return
+    }
+
+    var elapsed by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                elapsed = (now - start) / 1_000_000_000f
+            }
+        }
+    }
+    val anticipation = if (progress != null && progress > 0.82f) {
+        val normalized = ((progress - 0.82f) / 0.18f).coerceIn(0f, 1f)
+        1f + 0.14f * sin(normalized * Math.PI.toFloat())
+    } else {
+        1f
+    }
+    Row(
+        modifier = modifier
+            .height((dotSize * 1.9f).dp)
+            .graphicsLayer {
+                transformOrigin = TransformOrigin(0f, 0.5f)
+                scaleX = anticipation
+                scaleY = anticipation
+            },
+        horizontalArrangement = Arrangement.spacedBy(spacing.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(3) { index ->
+            val phase = lyricDotPhase(elapsed, index)
+            Box(
+                modifier = Modifier
+                    .size(dotSize.dp)
+                    .graphicsLayer {
+                        alpha = 0.32f + 0.68f * phase
+                        val dotScale = 0.88f + 0.22f * phase
+                        scaleX = dotScale
+                        scaleY = dotScale
+                        translationY = -dotSize.dp.toPx() * 0.85f * phase
+                    }
+                    .clip(CircleShape)
+                    .background(Color.White),
             )
         }
     }
+}
+
+private fun lyricDotPhase(elapsed: Float, index: Int): Float {
+    val cycle = elapsed / 1.2f - index * 0.16f
+    if (cycle < 0f) return 0f
+    val normalized = cycle % 1f
+    if (normalized >= 0.8f) return 0f
+    return sin(normalized / 0.8f * Math.PI.toFloat())
 }
 
 @Composable
 private fun LyricsStage(
     lines: List<LyricLine>,
     activeIndex: Int,
+    currentMs: Long,
     searching: Boolean,
+    isPlaying: Boolean,
     onRetry: () -> Unit,
     onSeekToLine: (LyricLine) -> Unit,
 ) {
@@ -580,25 +789,70 @@ private fun LyricsStage(
     val scope = rememberCoroutineScope()
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
     var userBrowsing by remember(lines) { mutableStateOf(false) }
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
+    var lastFocusAt by remember(lines) { mutableLongStateOf(0L) }
+    var previousFocus by remember(lines) { mutableIntStateOf(-1) }
+    var rapidFocus by remember(lines) { mutableStateOf(false) }
+    val cascade = remember { Animatable(0f) }
+    val context = LocalContext.current
+    val reduceMotion = remember(context) {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+    val windowWidth = LocalConfiguration.current.screenWidthDp.toFloat()
+    val fontSize = LyricsPresentation.activeFontSize(windowWidth)
+    val translationSize = LyricsPresentation.translationFontSize(fontSize)
+    val rowGap = LyricsPresentation.effectiveRowGap(fontSize)
+    val focusIndex = if (lines.isEmpty()) 0 else activeIndex.coerceIn(0, lines.lastIndex).let {
+        if (activeIndex < 0) 0 else it
+    }
+    val hasActiveLine = activeIndex >= 0
+    val introWait = LyricsPresentation.isIntroWait(lines, currentMs)
+    val waiting = hasActiveLine && LyricsPresentation.isInterlude(lines, activeIndex, currentMs)
+    val waitProgress = LyricsPresentation.interludeProgress(lines, activeIndex, currentMs)
 
-    LaunchedEffect(isDragged) {
+    LaunchedEffect(isDragged, listState.isScrollInProgress, userBrowsing) {
         if (isDragged) {
             userBrowsing = true
-        } else if (userBrowsing) {
-            delay(3_200L)
+        } else if (userBrowsing && !listState.isScrollInProgress) {
+            delay(LyricsPresentation.ManualResumeMs)
             userBrowsing = false
         }
     }
 
-    LaunchedEffect(lines, activeIndex, userBrowsing) {
-        if (!userBrowsing && activeIndex in lines.indices) {
-            listState.animateScrollToItem(index = (activeIndex - 1).coerceAtLeast(0))
+    LaunchedEffect(lines, focusIndex, userBrowsing, viewportHeightPx, reduceMotion, rapidFocus) {
+        if (userBrowsing || lines.isEmpty() || viewportHeightPx <= 0) return@LaunchedEffect
+        val focusTop = (viewportHeightPx * LyricsPresentation.FocusFraction).toInt()
+        if (reduceMotion) {
+            listState.scrollToItem(index = focusIndex + 1, scrollOffset = -focusTop)
+        } else {
+            listState.animateScrollToItem(index = focusIndex + 1, scrollOffset = -focusTop)
         }
     }
 
-    val activeOutOfSight = userBrowsing && activeIndex >= 0 && abs(listState.firstVisibleItemIndex - activeIndex) > 3
+    LaunchedEffect(focusIndex, userBrowsing, reduceMotion) {
+        val now = SystemClock.uptimeMillis()
+        val dt = if (lastFocusAt == 0L) Long.MAX_VALUE else now - lastFocusAt
+        lastFocusAt = now
+        val rapid = dt < 240L
+        rapidFocus = rapid
+        val oldFocus = previousFocus
+        previousFocus = focusIndex
+        if (reduceMotion || userBrowsing || rapid || oldFocus < 0 || oldFocus == focusIndex) {
+            cascade.snapTo(0f)
+            return@LaunchedEffect
+        }
+        val direction = if (focusIndex > oldFocus) 1f else -1f
+        cascade.snapTo(direction * 14f)
+        cascade.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = LyricCascadeSpringStiffness))
+    }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { viewportHeightPx = it.height },
+    ) {
+        val contentWidth = LyricsPresentation.contentWidth(maxWidth.value)
+        val focusTopDp = maxHeight * LyricsPresentation.FocusFraction
         if (lines.isEmpty()) {
             Column(
                 modifier = Modifier
@@ -624,46 +878,80 @@ private fun LyricsStage(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 20.dp, bottom = 72.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.13f to Color.White,
+                                0.83f to Color.White,
+                                1f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+                verticalArrangement = Arrangement.spacedBy(rowGap.dp),
             ) {
+                item(key = "lyric-top-spacer") {
+                    Spacer(Modifier.height((focusTopDp - LyricsPresentation.PillVerticalInsetDp.dp).coerceAtLeast(0.dp)))
+                }
                 itemsIndexed(lines, key = { i, item -> "${item.timeMs}-$i" }) { index, line ->
                     LyricLineRow(
                         line = line,
-                        active = index == activeIndex,
-                        distance = if (activeIndex < 0) 3 else abs(index - activeIndex),
+                        index = index,
+                        focus = focusIndex,
+                        hasActiveLine = hasActiveLine,
+                        manualMode = userBrowsing,
+                        rapidFocus = rapidFocus,
+                        reduceMotion = reduceMotion,
                         blurEnabled = !userBrowsing,
+                        isWaiting = waiting && index == focusIndex,
+                        showIntroDots = introWait && !hasActiveLine && index == 0 && !userBrowsing,
+                        interludeProgress = waitProgress,
+                        isPlaying = isPlaying,
+                        fontSize = fontSize,
+                        translationSize = translationSize,
+                        contentWidth = contentWidth,
+                        cascadeOffset = cascade.value,
                         onClick = {
-                            userBrowsing = false
                             onSeekToLine(line)
+                            scope.launch {
+                                delay(LyricsPresentation.SeekResumeMs)
+                                userBrowsing = false
+                            }
                         },
                     )
+                }
+                item(key = "lyric-bottom-spacer") {
+                    Spacer(Modifier.height((maxHeight - focusTopDp).coerceAtLeast(0.dp)))
                 }
             }
         }
 
         AnimatedVisibility(
-            visible = activeOutOfSight && lines.isNotEmpty(),
+            visible = userBrowsing && lines.isNotEmpty(),
             enter = fadeIn() + scaleIn(initialScale = 0.92f),
             exit = fadeOut() + scaleOut(targetScale = 0.92f),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(bottom = 12.dp),
+                .padding(12.dp),
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
-                    .background(Color.White.copy(alpha = 0.2f))
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.16f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
                     .clickable {
                         userBrowsing = false
-                        if (activeIndex >= 0) {
-                            scope.launch { listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0)) }
-                        }
                     }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("回到当前句", style = MochiTheme.textStyles.labelLarge, color = Color.White)
+                Text("回到当前歌词", style = MochiTheme.textStyles.labelMedium, color = Color.White.copy(alpha = 0.94f))
             }
         }
     }
