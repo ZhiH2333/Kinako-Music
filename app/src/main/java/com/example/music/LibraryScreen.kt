@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -22,8 +21,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.music.library.LibrarySortLogic
+import kotlinx.collections.immutable.persistentListOf
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiChip
+import ui.feice.mochi.basic.MochiContextMenu
+import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiSearchBar
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiIconStyle
@@ -32,6 +35,7 @@ import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiLazyLargeTitleScaffold
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
 
 @Composable
@@ -42,21 +46,36 @@ fun LibraryScreen(
     bitmaps: Map<String, Bitmap>,
     scanning: Boolean,
     permissionGranted: Boolean,
-    onSelectSong: (Int) -> Unit,
+    sort: LibrarySort,
+    onSortChange: (LibrarySort) -> Unit,
+    onSelectSong: (Song) -> Unit,
     onRequestPermission: () -> Unit,
     onRescan: () -> Unit,
     onOpenArtists: () -> Unit = {},
     onOpenFolders: () -> Unit = {},
     onOpenPlaylists: () -> Unit = {},
+    onOpenGenres: () -> Unit = {},
+    onOpenYears: () -> Unit = {},
+    onPlayNext: (Song) -> Unit = {},
+    onAppend: (Song) -> Unit = {},
+    onAddToPlaylist: (Song) -> Unit = {},
+    onToggleFavorite: (Song) -> Unit = {},
+    onOpenInfo: (Song) -> Unit = {},
+    onShare: (Song) -> Unit = {},
+    onBatchFavorite: (List<Song>) -> Unit = {},
+    onBatchQueue: (List<Song>) -> Unit = {},
+    onBatchPlaylist: (List<Song>) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var favoritesOnly by rememberSaveable { mutableIntStateOf(0) }
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by rememberSaveable { mutableStateOf(setOf<String>()) }
     val colors = MochiTheme.colorScheme
     val styles = MochiTheme.textStyles
 
-    val visibleSongs = remember(queue, query, favoritesOnly, player.favorites, enrichments) {
+    val visibleSongs = remember(queue, query, favoritesOnly, player.favorites, enrichments, sort) {
         val q = query.trim().lowercase()
-        queue.mapIndexed { index, song -> index to song }.filter { (_, song) ->
+        LibrarySortLogic.sort(queue, sort).filter { song ->
             val info = enrichments[song.id]
             val title = song.title
             val artist = song.artist
@@ -73,6 +92,7 @@ fun LibraryScreen(
             matchesFilter && matchesQuery
         }
     }
+    val selectedSongs = visibleSongs.filter { it.id in selectedIds }
 
     MochiLazyLargeTitleScaffold(
         title = "曲库",
@@ -90,25 +110,50 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
-                    MochiChip(
-                        label = "全部",
-                        selected = favoritesOnly == 0,
-                        onClick = { favoritesOnly = 0 },
-                    )
+                    MochiChip(label = "全部", selected = favoritesOnly == 0, onClick = { favoritesOnly = 0 })
                 }
                 item {
                     MochiChip(
                         label = "我喜欢",
                         selected = favoritesOnly == 1,
                         onClick = { favoritesOnly = 1 },
-                        leadingIcon = {
-                            MochiLucideIcon("star", size = 14.dp, style = MochiIconStyle.Filled)
-                        },
+                        leadingIcon = { MochiLucideIcon("star", size = 14.dp, style = MochiIconStyle.Filled) },
                     )
                 }
                 item { MochiChip(label = "艺人", selected = false, onClick = onOpenArtists) }
                 item { MochiChip(label = "文件夹", selected = false, onClick = onOpenFolders) }
                 item { MochiChip(label = "播放列表", selected = false, onClick = onOpenPlaylists) }
+                item { MochiChip(label = "流派", selected = false, onClick = onOpenGenres) }
+                item { MochiChip(label = "年份", selected = false, onClick = onOpenYears) }
+                LibrarySort.entries.forEach { option ->
+                    item {
+                        MochiChip(
+                            label = option.label,
+                            selected = sort == option,
+                            onClick = { onSortChange(option) },
+                        )
+                    }
+                }
+                item {
+                    MochiChip(
+                        label = if (selecting) "完成" else "选择",
+                        selected = selecting,
+                        onClick = {
+                            selecting = !selecting
+                            if (!selecting) selectedIds = emptySet()
+                        },
+                    )
+                }
+            }
+        }
+
+        if (selecting && selectedSongs.isNotEmpty()) {
+            item {
+                MochiListSection(header = "已选 ${selectedSongs.size} 首") {
+                    MochiListRow(title = "收藏所选", onClick = { onBatchFavorite(selectedSongs) })
+                    MochiListRow(title = "加入队列", onClick = { onBatchQueue(selectedSongs) })
+                    MochiListRow(title = "加入播放列表", onClick = { onBatchPlaylist(selectedSongs) })
+                }
             }
         }
 
@@ -149,47 +194,80 @@ fun LibraryScreen(
                 }
             }
         } else {
-            items(visibleSongs.size, key = { visibleSongs[it].second.id }) { index ->
-                val (originalIndex, song) = visibleSongs[index]
-                val current = originalIndex == player.index
+            items(visibleSongs.size, key = { visibleSongs[it].id }) { index ->
+                val song = visibleSongs[index]
+                val current = song.id == player.currentTrackId
+                val checked = song.id in selectedIds
                 MochiListSection {
-                    MochiListRow(
-                        title = song.title,
-                        subtitle = song.artist,
-                        selected = current,
-                        onClick = { onSelectSong(originalIndex) },
-                        leadingStyle = MochiListLeadingStyle.Tile,
-                        leadingSize = 40.dp,
-                        leading = {
-                            AlbumArtwork(
-                                bitmap = bitmaps[song.id],
-                                seedColor = Color(song.seedColorArgb),
-                                cornerRadius = 8.dp,
-                                iconSize = 16.dp,
-                                modifier = Modifier.size(40.dp),
-                            )
-                        },
-                        trailing = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                if (player.isFavorite(song.id)) {
-                                    MochiLucideIcon(
-                                        name = "star",
-                                        size = 14.dp,
-                                        tint = colors.primary,
-                                        style = MochiIconStyle.Filled,
-                                    )
-                                }
-                                Text(
-                                    text = formatTime(song.durationSeconds),
-                                    style = styles.footnote,
-                                    color = if (current) colors.primary else colors.onSurfaceVariant,
-                                )
+                    MochiContextMenu(
+                        items = persistentListOf(
+                            MochiItem("播放", icon = { tint -> MochiLucideIcon("play", tint = tint) }),
+                            MochiItem("下一首播放", icon = { tint -> MochiLucideIcon("list-plus", tint = tint) }),
+                            MochiItem("加入播放队列", icon = { tint -> MochiLucideIcon("list-music", tint = tint) }),
+                            MochiItem("加入播放列表", icon = { tint -> MochiLucideIcon("list", tint = tint) }),
+                            MochiItem(if (player.isFavorite(song.id)) "取消收藏" else "收藏", icon = { tint -> MochiLucideIcon("star", tint = tint) }),
+                            MochiItem("歌曲信息", icon = { tint -> MochiLucideIcon("info", tint = tint) }),
+                            MochiItem("分享文件", icon = { tint -> MochiLucideIcon("share", tint = tint) }),
+                        ),
+                        onItemClick = { itemIndex ->
+                            when (itemIndex) {
+                                0 -> onSelectSong(song)
+                                1 -> onPlayNext(song)
+                                2 -> onAppend(song)
+                                3 -> onAddToPlaylist(song)
+                                4 -> onToggleFavorite(song)
+                                5 -> onOpenInfo(song)
+                                6 -> onShare(song)
                             }
                         },
-                    )
+                        enabled = !selecting,
+                        shape = MochiRoundedRectangle(16.dp),
+                        cornerRadius = 16.dp,
+                    ) {
+                        MochiListRow(
+                            title = song.title,
+                            subtitle = song.artist,
+                            selected = current || checked,
+                            onClick = {
+                                if (selecting) {
+                                    selectedIds = if (checked) selectedIds - song.id else selectedIds + song.id
+                                } else {
+                                    onSelectSong(song)
+                                }
+                            },
+                            leadingStyle = MochiListLeadingStyle.Tile,
+                            leadingSize = 40.dp,
+                            leading = {
+                                AlbumArtwork(
+                                    bitmap = bitmaps[song.id],
+                                    seedColor = Color(song.seedColorArgb),
+                                    cornerRadius = 8.dp,
+                                    iconSize = 16.dp,
+                                    modifier = Modifier.size(40.dp),
+                                )
+                            },
+                            trailing = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (player.isFavorite(song.id) || checked) {
+                                        MochiLucideIcon(
+                                            name = if (checked) "check" else "star",
+                                            size = 14.dp,
+                                            tint = colors.primary,
+                                            style = MochiIconStyle.Filled,
+                                        )
+                                    }
+                                    Text(
+                                        text = formatTime(song.durationSeconds),
+                                        style = styles.footnote,
+                                        color = if (current) colors.primary else colors.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
