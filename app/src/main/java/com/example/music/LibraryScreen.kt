@@ -27,8 +27,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiChip
 import ui.feice.mochi.basic.MochiSearchBar
@@ -38,8 +43,8 @@ import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
-import ui.feice.mochi.list.MochiListSectionHeader
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
+import ui.feice.mochi.shape.MochiCapsule
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
 
@@ -51,8 +56,9 @@ fun LibraryScreen(
     bitmaps: Map<String, Bitmap>,
     fetchingAll: Boolean,
     onSelectSong: (Int) -> Unit,
+    onOpenLyricsNow: () -> Unit,
+    onOpenNcsDownload: (String) -> Unit,
     onOpenAlbum: (Album) -> Unit,
-    onSearchOnline: (String) -> Unit,
     onRefreshAllMetadata: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -72,11 +78,18 @@ fun LibraryScreen(
         }
     }
     val featuredAlbums = remember(enrichedSongs) { buildLocalAlbums(enrichedSongs) }
+    val currentSong = player.currentSong(enrichedSongs)
+    val currentEnrichment = enrichments[currentSong.id]
 
-    val visibleSongs = remember(enrichedSongs, query, filterIndex, player.favorites) {
+    val visibleSongs = remember(enrichedSongs, query, filterIndex, player.favorites, enrichments) {
         val q = query.trim().lowercase()
         enrichedSongs.mapIndexed { index, song -> index to song }.filter { (_, song) ->
-            val matchesFilter = filterIndex == 0 || player.isFavorite(song.id)
+            val matchesFilter = when (filterIndex) {
+                1 -> song.hasVocals
+                2 -> !song.hasVocals
+                3 -> player.isFavorite(song.id)
+                else -> true
+            }
             val matchesQuery = q.isEmpty() ||
                 song.title.lowercase().contains(q) ||
                 song.artist.lowercase().contains(q) ||
@@ -91,22 +104,138 @@ fun LibraryScreen(
             MochiSearchBar(
                 query = query,
                 onQueryChange = { query = it },
-                placeholder = "搜索曲库歌曲、歌手或专辑",
+                placeholder = "搜索曲库歌曲、歌手，或回车搜寻 NCS",
                 onSearch = {
-                    if (visibleSongs.isEmpty() && query.isNotBlank()) {
-                        onSearchOnline(query.trim())
+                    if (query.isNotBlank()) {
+                        onOpenNcsDownload(query.trim())
                     }
                 },
             )
         },
     ) {
-        // Horizontal album cards inspired by Apple Music / Cirro home screen
+        if (query.isBlank()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MochiRoundedRectangle(24.dp))
+                    .background(colors.surfaceContainerHigh)
+                    .clickable(onClick = onOpenLyricsNow)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AlbumArtwork(
+                        bitmap = bitmaps[currentSong.id],
+                        seedColor = Color(currentSong.seedColorArgb),
+                        cornerRadius = 16.dp,
+                        iconSize = 28.dp,
+                        modifier = Modifier.size(72.dp),
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = when {
+                                currentEnrichment?.lyricsSource == LyricsSource.OnlineSynced -> "NOW PLAYING  同步歌词"
+                                player.isPlaying -> "NOW PLAYING  正在播放"
+                                else -> "SPOTLIGHT  NCS 精选"
+                            },
+                            style = styles.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.1.sp,
+                            ),
+                            color = colors.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = currentSong.title,
+                            style = styles.titleLarge.copy(
+                                fontSize = 22.sp,
+                                lineHeight = 26.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = (-0.5).sp,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = currentSong.artist,
+                            style = styles.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(MochiCapsule)
+                            .background(colors.primary)
+                            .semantics { role = Role.Button }
+                            .clickable(onClick = onOpenLyricsNow)
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "打开苹果风歌词",
+                            style = styles.labelMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = colors.onPrimary,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(MochiCapsule)
+                            .background(colors.surfaceContainerHighest)
+                            .semantics { role = Role.Button }
+                            .clickable { onOpenNcsDownload("") }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "下载更多 NCS",
+                            style = styles.labelMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = colors.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+
         if (query.isBlank() && featuredAlbums.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth()) {
-                MochiListSectionHeader("专辑速览")
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                EditorialSectionHeader(
+                    title = "精选专辑",
+                    trailing = "${featuredAlbums.size} 张收录",
+                )
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(featuredAlbums, key = { it.id }) { album ->
@@ -114,7 +243,7 @@ fun LibraryScreen(
                             ?: album.artworkUrl?.let { bitmaps[it] }
                         Column(
                             modifier = Modifier
-                                .width(138.dp)
+                                .width(136.dp)
                                 .clip(MochiRoundedRectangle(18.dp))
                                 .clickable { onOpenAlbum(album) }
                                 .padding(bottom = 4.dp),
@@ -123,19 +252,26 @@ fun LibraryScreen(
                                 bitmap = coverBitmap,
                                 seedColor = Color(album.seedColorArgb),
                                 cornerRadius = 18.dp,
-                                iconSize = 42.dp,
-                                modifier = Modifier.size(138.dp),
+                                iconSize = 40.dp,
+                                modifier = Modifier.size(136.dp),
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 text = album.title,
-                                style = styles.titleSmall,
+                                style = styles.titleSmall.copy(
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.2).sp,
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = album.artist,
-                                style = styles.footnote,
+                                style = styles.footnote.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Normal,
+                                ),
                                 color = colors.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -146,23 +282,36 @@ fun LibraryScreen(
             }
         }
 
-        // M3E Filter & Auto-Fetch Chips
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
                 MochiChip(
-                    label = "全部曲目",
+                    label = "全部",
                     selected = filterIndex == 0,
                     onClick = { filterIndex = 0 },
                 )
             }
             item {
                 MochiChip(
-                    label = "我喜欢",
+                    label = "人声单曲",
                     selected = filterIndex == 1,
                     onClick = { filterIndex = 1 },
+                )
+            }
+            item {
+                MochiChip(
+                    label = "纯音乐",
+                    selected = filterIndex == 2,
+                    onClick = { filterIndex = 2 },
+                )
+            }
+            item {
+                MochiChip(
+                    label = "我喜欢",
+                    selected = filterIndex == 3,
+                    onClick = { filterIndex = 3 },
                     leadingIcon = {
                         MochiLucideIcon("star", size = 14.dp, style = MochiIconStyle.Filled)
                     },
@@ -170,7 +319,7 @@ fun LibraryScreen(
             }
             item {
                 MochiChip(
-                    label = if (fetchingAll) "正在刮削封面与歌词" else "自动搜寻封面与歌词",
+                    label = if (fetchingAll) "正在同步歌词" else "刷新封面歌词",
                     selected = fetchingAll,
                     onClick = onRefreshAllMetadata,
                     leadingIcon = {
@@ -179,6 +328,16 @@ fun LibraryScreen(
                 )
             }
         }
+
+        EditorialSectionHeader(
+            title = when (filterIndex) {
+                1 -> "人声单曲"
+                2 -> "纯音乐"
+                3 -> "收藏歌曲"
+                else -> "NCS 曲库"
+            },
+            trailing = "共 ${visibleSongs.size} 首",
+        )
 
         if (visibleSongs.isEmpty()) {
             MochiListSection {
@@ -190,47 +349,51 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = if (filterIndex == 1) "还没有收藏任何歌曲" else "本地曲库没有匹配结果",
-                        style = styles.titleMedium,
+                        text = if (filterIndex == 3) "还没有收藏任何歌曲" else "当前筛选下暂无歌曲",
+                        style = styles.titleMedium.copy(fontWeight = FontWeight.Bold),
                     )
                     Text(
-                        text = if (query.isNotBlank()) "可以直接在线搜寻「$query」的相关专辑与曲目" else "点按歌曲播放页的星标即可加入收藏",
+                        text = if (query.isNotBlank()) {
+                            "可直接搜寻并下载「$query」加入本地 NCS 曲库"
+                        } else {
+                            "可点击下方按钮搜索并下载更多 NCS 歌曲与同步歌词"
+                        },
                         style = styles.footnote,
                         color = colors.onSurfaceVariant,
                     )
-                    if (query.isNotBlank()) {
-                        MochiButton(onClick = { onSearchOnline(query.trim()) }) {
-                            Text("在线搜寻相关专辑")
-                        }
+                    MochiButton(onClick = { onOpenNcsDownload(query.trim()) }) {
+                        Text("搜寻并下载 NCS 歌曲")
                     }
                 }
             }
         } else {
-            MochiListSection(header = if (filterIndex == 1) "收藏歌曲" else "NCS 精选曲库") {
+            MochiListSection {
                 visibleSongs.forEach { (originalIndex, song) ->
                     val current = originalIndex == player.index
-                    val hasSynced = enrichments[song.id]?.lyricsSource == LyricsSource.OnlineSynced
+                    val info = enrichments[song.id]
+                    val hasSynced = info?.lyricsSource == LyricsSource.OnlineSynced
+
                     MochiListRow(
                         title = song.title,
                         subtitle = song.artist,
                         selected = current,
                         onClick = { onSelectSong(originalIndex) },
                         leadingStyle = MochiListLeadingStyle.Tile,
-                        leadingSize = 46.dp,
+                        leadingSize = 48.dp,
                         leading = {
                             Box(contentAlignment = Alignment.Center) {
                                 AlbumArtwork(
                                     bitmap = bitmaps[song.id],
                                     seedColor = Color(song.seedColorArgb),
-                                    cornerRadius = 10.dp,
+                                    cornerRadius = 11.dp,
                                     iconSize = 20.dp,
-                                    modifier = Modifier.size(46.dp),
+                                    modifier = Modifier.size(48.dp),
                                 )
                                 if (current) {
                                     Box(
                                         modifier = Modifier
-                                            .size(46.dp)
-                                            .clip(MochiRoundedRectangle(10.dp))
+                                            .size(48.dp)
+                                            .clip(MochiRoundedRectangle(11.dp))
                                             .background(Color.Black.copy(alpha = 0.45f)),
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -247,26 +410,40 @@ fun LibraryScreen(
                         trailing = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
+                                if (hasSynced) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(MochiCapsule)
+                                            .background(colors.primaryContainer)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = "歌词",
+                                            style = styles.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            ),
+                                            color = colors.onPrimaryContainer,
+                                        )
+                                    }
+                                }
                                 if (player.isFavorite(song.id)) {
                                     MochiLucideIcon(
                                         name = "star",
-                                        size = 14.dp,
+                                        size = 13.dp,
                                         tint = colors.primary,
                                         style = MochiIconStyle.Filled,
                                     )
                                 }
-                                if (hasSynced) {
-                                    MochiLucideIcon(
-                                        name = "message-square-quote",
-                                        size = 14.dp,
-                                        tint = colors.outline,
-                                    )
-                                }
                                 Text(
                                     text = formatTime(song.durationSeconds),
-                                    style = styles.bodyMedium,
+                                    style = styles.bodyMedium.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                                        fontFeatureSettings = "tnum",
+                                    ),
                                     color = if (current) colors.primary else colors.onSurfaceVariant,
                                 )
                             }
@@ -275,5 +452,39 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun EditorialSectionHeader(
+    title: String,
+    trailing: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MochiTheme.colorScheme
+    val styles = MochiTheme.textStyles
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(
+            text = title,
+            style = styles.titleLarge.copy(
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.4).sp,
+            ),
+        )
+        Text(
+            text = trailing,
+            style = styles.footnote.copy(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = colors.onSurfaceVariant,
+        )
     }
 }

@@ -44,8 +44,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -69,6 +71,7 @@ import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         mochiEnableEdgeToEdge()
+        MetadataRepository.initStorage(applicationContext)
         super.onCreate(savedInstanceState)
         setContent {
             MusicApp()
@@ -100,6 +103,7 @@ private fun MusicApp() {
     var player by rememberSaveable { mutableStateOf(PlayerState()) }
 
     var queue by remember { mutableStateOf(songs) }
+    var downloadedCustomSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     val enrichments = remember { mutableStateMapOf<String, SongEnrichment>() }
     val bitmaps = remember { mutableStateMapOf<String, Bitmap>() }
     val extractedColors = remember { mutableStateMapOf<String, Color>() }
@@ -109,10 +113,24 @@ private fun MusicApp() {
     var searchingAlbums by remember { mutableStateOf(false) }
     var fetchingAll by remember { mutableStateOf(false) }
 
+    var ncsQuery by rememberSaveable { mutableStateOf("") }
+    var ncsResults by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var searchingNcs by remember { mutableStateOf(false) }
+    var downloadingNcsIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
     var detailAlbum by remember { mutableStateOf<Album?>(null) }
     val albumSheetState = rememberMochiSheetState()
+    val ncsSheetState = rememberMochiSheetState()
     val toast = rememberMochiToastState()
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        val saved = MetadataRepository.loadSavedSongs()
+        if (saved.isNotEmpty()) {
+            downloadedCustomSongs = saved
+            queue = (songs + saved).distinctBy { it.id }
+        }
+    }
 
     val currentSong = player.currentSong(queue)
     val currentEnrichment = enrichments[currentSong.id] ?: SongEnrichment()
@@ -161,7 +179,7 @@ private fun MusicApp() {
 
         if (settings.autoFetchLyrics && (force || merged.lyricsSource == LyricsSource.None)) {
             enrichments[song.id] = merged.copy(lyricsSource = LyricsSource.Searching)
-            val (lines, source) = MetadataRepository.fetchLyrics(song)
+            val (lines, source) = MetadataRepository.fetchLyrics(song, forceRefresh = force)
             merged = merged.copy(lyrics = lines, lyricsSource = source)
             enrichments[song.id] = merged
         }
@@ -190,23 +208,110 @@ private fun MusicApp() {
         }
     }
 
+    fun triggerNcsSearch(keyword: String) {
+        val trimmed = keyword.trim()
+        if (trimmed.isEmpty()) return
+        scope.launch {
+            searchingNcs = true
+            val found = MetadataRepository.searchNcsSongs(trimmed, limit = 16)
+            ncsResults = found
+            searchingNcs = false
+            if (found.isEmpty()) {
+                toast.show("未搜寻到匹配的 NCS 曲目")
+            } else {
+                found.forEach { song ->
+                    val url = song.artworkUrl ?: return@forEach
+                    if (bitmaps[url] == null) {
+                        launch {
+                            MetadataRepository.loadBitmap(url)?.let {
+                                bitmaps[url] = it
+                                bitmaps[song.id] = it
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun openNcsDownloader(initialQuery: String) {
+        if (initialQuery.isNotBlank()) {
+            ncsQuery = initialQuery
+            triggerNcsSearch(initialQuery)
+        } else if (ncsResults.isEmpty()) {
+            ncsQuery = "NCS"
+            triggerNcsSearch("NCS")
+        }
+        ncsSheetState.show()
+    }
+
+    fun addOrPlayDownloadedSong(song: Song, autoOpenLyrics: Boolean) {
+        scope.launch {
+            downloadingNcsIds = downloadingNcsIds + song.id
+            val existingIdx = queue.indexOfFirst {
+                it.id == song.id || (it.title.equals(song.title, true) && it.primaryArtist.equals(song.primaryArtist, true))
+            }
+            val targetIdx = if (existingIdx >= 0) {
+                existingIdx
+            } else {
+                val updatedQueue = queue + song
+                queue = updatedQueue
+                val updatedCustom = (downloadedCustomSongs + song).distinctBy { it.id }
+                downloadedCustomSongs = updatedCustom
+                MetadataRepository.saveDownloadedSongs(updatedCustom)
+                updatedQueue.lastIndex
+            }
+            enrichSong(queue[targetIdx], force = false)
+            downloadingNcsIds = downloadingNcsIds - song.id
+            player = player.select(targetIdx, queue.size).copy(isPlaying = true)
+            if (autoOpenLyrics) {
+                visualMode = PlayerVisualMode.Lyrics
+                playerExpanded = true
+            }
+            toast.show("已下载并缓存《${song.title}》封面与歌词")
+        }
+    }
+
+    fun downloadNcsBatch(batch: List<Song>) {
+        if (batch.isEmpty()) return
+        scope.launch {
+            val additions = batch.filter { candidate ->
+                queue.none {
+                    it.id == candidate.id ||
+                        (it.title.equals(candidate.title, true) && it.primaryArtist.equals(candidate.primaryArtist, true))
+                }
+            }
+            if (additions.isEmpty()) return@launch
+            downloadingNcsIds = downloadingNcsIds + additions.map { it.id }
+            val updatedQueue = queue + additions
+            queue = updatedQueue
+            val updatedCustom = (downloadedCustomSongs + additions).distinctBy { it.id }
+            downloadedCustomSongs = updatedCustom
+            MetadataRepository.saveDownloadedSongs(updatedCustom)
+            additions.forEach { song ->
+                enrichSong(song, force = false)
+                downloadingNcsIds = downloadingNcsIds - song.id
+            }
+            toast.show("已批量下载 ${additions.size} 首 NCS 曲目与歌词")
+        }
+    }
+
     fun refreshAllMetadata() {
         if (fetchingAll) return
         scope.launch {
             fetchingAll = true
             queue.forEach { song -> enrichSong(song, force = true) }
             fetchingAll = false
-            toast.show("已完成曲库封面与歌词搜寻")
+            toast.show("已完成曲库封面与同步歌词刷新")
         }
     }
 
-    // Simulated playback clock: advances progress smoothly so wavy bar, vinyl & lyrics come alive.
     LaunchedEffect(player.isPlaying, player.index, queue) {
         if (!player.isPlaying) return@LaunchedEffect
         val durationSec = player.currentSong(queue).durationSeconds.coerceAtLeast(1)
-        val stepFraction = 0.2f / durationSec
+        val stepFraction = 0.12f / durationSec
         while (player.isPlaying) {
-            delay(200L)
+            delay(120L)
             val nextProgress = player.progress + stepFraction
             player = if (nextProgress >= 1f) {
                 player.advanceOnTrackEnd(queue.size)
@@ -216,16 +321,14 @@ private fun MusicApp() {
         }
     }
 
-    // Prioritize enriching the currently active track right away.
     LaunchedEffect(currentSong.id, settings.autoFetchMetadata, settings.autoFetchLyrics) {
         enrichSong(currentSong, force = false)
     }
 
-    // Gently enrich the rest of the library in the background for album covers & lyrics.
     LaunchedEffect(queue.size, settings.autoFetchMetadata) {
         if (!settings.autoFetchMetadata) return@LaunchedEffect
         for (song in queue) {
-            if (song.id != currentSong.id && enrichments[song.id]?.metadataFetched != true) {
+            if (song.id != currentSong.id && enrichments[song.id] == null) {
                 enrichSong(song, force = false)
             }
         }
@@ -256,14 +359,15 @@ private fun MusicApp() {
                         onSelectSong = { idx ->
                             player = player.select(idx, queue.size).copy(isPlaying = true)
                         },
+                        onOpenLyricsNow = {
+                            visualMode = PlayerVisualMode.Lyrics
+                            if (!player.isPlaying) player = player.togglePlayback()
+                            playerExpanded = true
+                        },
+                        onOpenNcsDownload = ::openNcsDownloader,
                         onOpenAlbum = { album ->
                             detailAlbum = album
                             albumSheetState.show()
-                        },
-                        onSearchOnline = { query ->
-                            albumSearchQuery = query
-                            selectedTab = 1
-                            triggerAlbumSearch(query)
                         },
                         onRefreshAllMetadata = ::refreshAllMetadata,
                     )
@@ -281,6 +385,7 @@ private fun MusicApp() {
                             detailAlbum = album
                             albumSheetState.show()
                         },
+                        onOpenNcsDownload = ::openNcsDownloader,
                     )
 
                     else -> SettingsScreen(
@@ -299,7 +404,6 @@ private fun MusicApp() {
                 }
             }
 
-            // Floating iOS 26 Mini-Player Accessory + Capsule Bottom Tab Bar
             MochiTabBar(
                 selectedIndex = selectedTab,
                 onSelect = { selectedTab = it },
@@ -321,7 +425,6 @@ private fun MusicApp() {
                 },
             )
 
-            // Full-Screen Immersive Player Overlay
             AnimatedVisibility(
                 visible = playerExpanded,
                 enter = slideInVertically(
@@ -357,7 +460,7 @@ private fun MusicApp() {
                     onRefetchMetadata = {
                         scope.launch {
                             enrichSong(currentSong, force = true)
-                            toast.show("已更新歌词与专辑信息")
+                            toast.show("已更新 LRCLIB 歌词与封面")
                         }
                     },
                     bitmaps = bitmaps,
@@ -386,6 +489,23 @@ private fun MusicApp() {
                     }
                     playerExpanded = true
                 },
+            )
+
+            NcsDownloadSheet(
+                state = ncsSheetState,
+                query = ncsQuery,
+                results = ncsResults,
+                searching = searchingNcs,
+                downloadingIds = downloadingNcsIds,
+                existingIds = remember(queue) { queue.map { it.id }.toSet() },
+                existingKeys = remember(queue) {
+                    queue.map { "${it.title.lowercase()}|${it.primaryArtist.lowercase()}" }.toSet()
+                },
+                bitmaps = bitmaps,
+                onQueryChange = { ncsQuery = it },
+                onSearch = ::triggerNcsSearch,
+                onDownloadAndPlay = { song -> addOrPlayDownloadedSong(song, autoOpenLyrics = true) },
+                onDownloadBatch = ::downloadNcsBatch,
             )
 
             MochiToastHost(toast)
@@ -428,13 +548,20 @@ private fun MiniPlayerAccessory(
         Column(Modifier.weight(1f)) {
             Text(
                 text = song.title,
-                style = styles.titleSmall,
+                style = styles.titleSmall.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp,
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = song.artist,
-                style = styles.labelSmall,
+                style = styles.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Normal,
+                ),
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

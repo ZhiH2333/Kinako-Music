@@ -97,10 +97,10 @@ fun SettingsScreen(
             }
         }
 
-        MochiListSection(header = "自动搜寻") {
+        MochiListSection(header = "自动搜寻与歌词") {
             MochiListRow(
                 title = "自动搜寻专辑与封面",
-                subtitle = "通过 iTunes Search API 补全专辑名、年份与高清封面",
+                subtitle = "通过 iTunes 自动补全专辑名、年份与高清封面",
                 trailing = {
                     MochiSwitch(
                         checked = settings.autoFetchMetadata,
@@ -110,7 +110,7 @@ fun SettingsScreen(
             )
             MochiListRow(
                 title = "自动搜寻同步歌词",
-                subtitle = "通过 LRCLIB 拉取逐行时间戳 LRC 歌词",
+                subtitle = "通过 LRCLIB 拉取 NCS 曲目的逐行时间戳歌词",
                 trailing = {
                     MochiSwitch(
                         checked = settings.autoFetchLyrics,
@@ -119,8 +119,8 @@ fun SettingsScreen(
                 },
             )
             MochiListRow(
-                title = "立即刮削全部曲目",
-                subtitle = "重新拉取曲库所有歌曲的封面与歌词",
+                title = "立即同步全部曲目",
+                subtitle = "刷新并缓存曲库全部歌曲的封面与同步歌词",
                 value = if (fetchingAll) "进行中" else "$enrichedCount/$totalCount",
                 loading = fetchingAll,
                 onClick = if (fetchingAll) null else onRefreshAllMetadata,
