@@ -61,28 +61,27 @@ object LocalLibrary {
 
     suspend fun readLocalLyrics(song: Song): List<LyricLine> = withContext(Dispatchers.IO) {
         val path = song.filePath.ifBlank { song.path }
-        val audio = path.takeIf { it.isNotBlank() }?.let { File(it) } ?: return@withContext emptyList()
-        val sibling = listOf(
-            File(audio.parentFile, audio.nameWithoutExtension + ".lrc"),
-            File(audio.parentFile, audio.nameWithoutExtension + ".LRC"),
-        ).firstOrNull { it.isFile }
-        if (sibling != null) {
-            val parsed = parseLrc(readLyricText(sibling))
-            if (parsed.isNotEmpty()) return@withContext parsed
+        val audio = path.takeIf { it.isNotBlank() }?.let { File(it) }
+        if (audio != null) {
+            val sibling = listOf(
+                File(audio.parentFile, audio.nameWithoutExtension + ".lrc"),
+                File(audio.parentFile, audio.nameWithoutExtension + ".LRC"),
+            ).firstOrNull { it.isFile }
+            if (sibling != null) {
+                val parsed = parseLrc(readLyricText(sibling))
+                if (parsed.isNotEmpty()) return@withContext parsed
+            }
         }
         if (song.lyricsText.isNotBlank()) {
             val parsed = parseLrc(song.lyricsText).ifEmpty { parsePlainLyrics(song.lyricsText, song.durationSeconds) }
             if (parsed.isNotEmpty()) return@withContext parsed
         }
-        val embedded = readEmbeddedLyrics(audio) ?: return@withContext emptyList()
+        val embedded = audio?.let { readEmbeddedLyrics(it) } ?: return@withContext emptyList()
         parseLrc(embedded).ifEmpty { parsePlainLyrics(embedded, song.durationSeconds) }
     }
 
-    private fun readLyricText(file: File): String {
-        val bytes = file.readBytes()
-        val utf8 = bytes.toString(Charsets.UTF_8)
-        return if ('\uFFFD' in utf8) bytes.toString(charset("GBK")) else utf8
-    }
+    private fun readLyricText(file: File): String =
+        com.example.music.library.TextEncoding.decode(file.readBytes())
 
     private fun readEmbeddedLyrics(file: File): String? {
         if (!file.isFile || file.length() < 10L) return null

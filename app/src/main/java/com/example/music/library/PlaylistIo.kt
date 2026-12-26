@@ -60,6 +60,9 @@ object PlaylistIo {
         }.filter { it.location.isNotBlank() }.toList()
     }
 
+    fun parseBytes(fileName: String, bytes: ByteArray): List<PlaylistEntry> =
+        parse(fileName, TextEncoding.decode(bytes))
+
     fun parse(fileName: String, text: String): List<PlaylistEntry> = when {
         fileName.endsWith(".pls", true) -> parsePls(text)
         fileName.endsWith(".xspf", true) -> parseXspf(text)

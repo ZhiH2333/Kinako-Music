@@ -61,16 +61,16 @@ object TagReader {
         val header = audio.audioHeader
         val tag = audio.tag
         AudioTags(
-            title = tag.field(FieldKey.TITLE),
-            artist = tag.multi(FieldKey.ARTIST),
-            album = tag.field(FieldKey.ALBUM),
-            albumArtist = tag.field(FieldKey.ALBUM_ARTIST),
+            title = tag.field(FieldKey.TITLE)?.let(TextEncoding::repairLatin1),
+            artist = tag.multi(FieldKey.ARTIST)?.let(TextEncoding::repairLatin1),
+            album = tag.field(FieldKey.ALBUM)?.let(TextEncoding::repairLatin1),
+            albumArtist = tag.field(FieldKey.ALBUM_ARTIST)?.let(TextEncoding::repairLatin1),
             trackNumber = tag.field(FieldKey.TRACK)?.substringBefore('/')?.toIntOrNull() ?: 0,
             discNumber = tag.field(FieldKey.DISC_NO)?.substringBefore('/')?.toIntOrNull() ?: 0,
             year = tag.field(FieldKey.YEAR)?.take(4)?.toIntOrNull() ?: 0,
-            genre = tag.field(FieldKey.GENRE),
-            composer = tag.field(FieldKey.COMPOSER),
-            lyrics = tag.field(FieldKey.LYRICS),
+            genre = tag.field(FieldKey.GENRE)?.let(TextEncoding::repairLatin1),
+            composer = tag.field(FieldKey.COMPOSER)?.let(TextEncoding::repairLatin1),
+            lyrics = tag.field(FieldKey.LYRICS)?.let(TextEncoding::repairLatin1),
             durationMs = header?.trackLength?.toLong()?.times(1000L),
             sampleRate = header?.sampleRateAsNumber ?: 0,
             bitDepth = header?.bitsPerSample ?: 0,

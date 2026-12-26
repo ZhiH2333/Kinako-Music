@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import androidx.documentfile.provider.DocumentFile
 import com.example.music.data.TrackEntity
@@ -53,10 +54,8 @@ object LibraryScanner {
         if (Build.VERSION.SDK_INT >= 29) {
             projection += MediaStore.Audio.Media.RELATIVE_PATH
         }
-        if (Build.VERSION.SDK_INT < 29) {
-            @Suppress("DEPRECATION")
-            projection += MediaStore.Audio.Media.DATA
-        }
+        @Suppress("DEPRECATION")
+        projection += MediaStore.Audio.Media.DATA
         if (Build.VERSION.SDK_INT >= 30) {
             projection += MediaStore.Audio.Media.ALBUM_ARTIST
             projection += MediaStore.Audio.Media.GENRE
@@ -98,15 +97,14 @@ object LibraryScanner {
                 val id = cursor.getLong(idCol)
                 val displayName = cursor.getString(nameCol).orEmpty()
                 val uri = ContentUris.withAppendedId(collection, id)
-                val path = when {
-                    dataCol >= 0 -> cursor.getString(dataCol).orEmpty()
-                    else -> ""
-                }
-                val folder = when {
-                    path.isNotBlank() -> File(path).parent.orEmpty()
-                    relativeCol >= 0 -> cursor.getString(relativeCol).orEmpty().trimEnd('/')
-                    else -> ""
-                }
+                val relative = if (relativeCol >= 0) cursor.getString(relativeCol) else null
+                val path = MediaPath.resolve(
+                    data = if (dataCol >= 0) cursor.getString(dataCol) else null,
+                    relativePath = relative,
+                    displayName = displayName,
+                    storageRoot = Environment.getExternalStorageDirectory()?.absolutePath.orEmpty(),
+                )
+                val folder = MediaPath.folderOf(path, relative)
                 val mime = cursor.getString(mimeCol).orEmpty()
                 val title = cursor.getString(titleCol)
                     ?.takeIf { it.isNotBlank() && it != "<unknown>" }
@@ -161,6 +159,47 @@ object LibraryScanner {
             }
         }
         tracks
+    }
+
+    suspend fun listLocalIds(context: Context): List<String> = withContext(Dispatchers.IO) {
+        val resolver = context.applicationContext.contentResolver
+        val collection = if (Build.VERSION.SDK_INT >= 29) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+        val ids = mutableListOf<String>()
+        resolver.query(
+            collection,
+            arrayOf(
+                MediaStore.Audio.Media._ID,
+                MediaStore.Audio.Media.DURATION,
+                MediaStore.Audio.Media.IS_MUSIC,
+                MediaStore.Audio.Media.IS_RINGTONE,
+                MediaStore.Audio.Media.IS_ALARM,
+                MediaStore.Audio.Media.IS_NOTIFICATION,
+            ),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val musicCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_MUSIC)
+            val ringtoneCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_RINGTONE)
+            val alarmCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_ALARM)
+            val notificationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_NOTIFICATION)
+            while (cursor.moveToNext()) {
+                if (cursor.getInt(ringtoneCol) == 1 || cursor.getInt(alarmCol) == 1 || cursor.getInt(notificationCol) == 1) {
+                    continue
+                }
+                if (!cursor.isNull(musicCol) && cursor.getInt(musicCol) == 0) continue
+                val durationMs = cursor.getLong(durationCol)
+                if (durationMs in 1L until 1_000L) continue
+                ids += "local-${cursor.getLong(idCol)}"
+            }
+        }
+        ids
     }
 
     suspend fun scanDocumentTree(
