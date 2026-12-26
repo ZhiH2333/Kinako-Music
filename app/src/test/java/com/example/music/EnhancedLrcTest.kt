@@ -85,6 +85,13 @@ class EnhancedLrcTest {
     }
 
     @Test
+    fun plainLineFillEndsBeforeLongGap() {
+        val line = LyricLine(1_000L, "短句")
+        assertEquals(2_200L, lyricFillEndMs(line, nextLineTimeMs = 12_000L))
+        assertEquals(1f, karaokeFill(line, lyricFillEndMs(line, 12_000L), 2_200L), 0.0001f)
+    }
+
+    @Test
     fun existingConstructorsStillCompileAndDefaultWordsEmpty() {
         val twoArg = LyricLine(0L, "hello")
         val threeArg = LyricLine(0L, "hello", "你好")

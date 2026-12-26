@@ -199,6 +199,12 @@ fun activeLyricIndex(lines: List<LyricLine>, currentMs: Long): Int {
     return active
 }
 
+fun lyricFillEndMs(line: LyricLine, nextLineTimeMs: Long): Long {
+    if (line.words.isNotEmpty()) return nextLineTimeMs.coerceAtLeast(line.timeMs + 1L)
+    val estimate = line.timeMs + (line.text.length.coerceAtLeast(1) * 220L).coerceIn(1_200L, 8_000L)
+    return minOf(nextLineTimeMs, estimate).coerceAtLeast(line.timeMs + 400L)
+}
+
 fun karaokeFill(line: LyricLine, nextLineTimeMs: Long, currentMs: Long): Float {
     val startMs = line.timeMs
     if (currentMs <= startMs) return 0f

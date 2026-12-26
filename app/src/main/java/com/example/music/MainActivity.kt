@@ -91,6 +91,7 @@ import ui.feice.mochi.basic.rememberMochiToastState
 import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
 import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
+import ui.feice.mochi.effect.elastic.mochiPressDeform
 import ui.feice.mochi.navigation.MochiNavHost
 import ui.feice.mochi.navigation.MochiPageTransition
 import ui.feice.mochi.navigation.MochiTabScaffold
@@ -1184,6 +1185,7 @@ private fun MiniPlayerAccessory(
             .height(48.dp)
             .background(colors.surfaceContainerHigh, MochiCapsule)
             .mochiNavSource(SourceNowPlaying, cornerRadius = 24.dp, color = colors.surfaceContainerHigh)
+            .mochiPressDeform()
             .semantics {
                 role = Role.Button
                 contentDescription = "打开播放页"

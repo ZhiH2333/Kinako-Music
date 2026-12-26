@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -160,7 +161,8 @@ fun PlayerScreen(
     }
 
     val durationMs = state.durationMs.takeIf { it > 0L } ?: (song.durationSeconds * 1000L)
-    val currentMs = state.positionMs.takeIf { it > 0L } ?: (durationMs * state.progress).toLong()
+    val sampledMs = if (state.durationMs > 0L) state.positionMs else (durationMs * state.progress).toLong()
+    val currentMs = rememberSmoothPositionMs(sampledMs, state.isPlaying, state.speed, durationMs)
     val currentSeconds = (currentMs / 1000L).toInt()
     val lyrics = enrichment.lyrics
     val activeLineIdx = remember(lyrics, currentMs) { activeLyricIndex(lyrics, currentMs) }
@@ -327,6 +329,7 @@ fun PlayerScreen(
                             lines = lyrics,
                             activeIndex = activeLineIdx,
                             currentMs = currentMs,
+                            durationMs = durationMs,
                             searching = enrichment.lyricsSource == LyricsSource.Searching,
                             isPlaying = state.isPlaying,
                             onRetry = onRefetchMetadata,
@@ -379,7 +382,7 @@ fun PlayerScreen(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     WavyPlayerSlider(
-                        value = state.progress,
+                        value = if (durationMs > 0L) currentMs.toFloat() / durationMs.toFloat() else state.progress,
                         onValueChange = onSeek,
                         isPlaying = state.isPlaying,
                         activeColor = Color.White.copy(alpha = 0.94f),
@@ -423,24 +426,27 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TransportButton(icon = "skip-back", label = "上一首", onClick = onPrevious)
-                        Box(
-                            modifier = Modifier
-                                .size(width = 96.dp, height = 64.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.92f))
-                                .semantics {
-                                    role = Role.Button
-                                    contentDescription = if (state.isPlaying) "暂停" else "播放歌曲"
-                                }
-                                .clickable(onClick = onToggle),
-                            contentAlignment = Alignment.Center,
+                        MochiIconButton(
+                            onClick = onToggle,
+                            size = 72.dp,
+                            colors = MochiButtonDefaults.colors(MochiButtonStyle.Filled).copy(
+                                container = Color.White.copy(alpha = 0.94f),
+                                content = Color(0xFF1C1720),
+                            ),
                         ) {
-                            MochiLucideIcon(
-                                name = if (state.isPlaying) "pause" else "play",
-                                size = 28.dp,
-                                tint = Color(0xFF1C1720),
-                                style = MochiIconStyle.Filled,
-                            )
+                            AnimatedContent(
+                                targetState = state.isPlaying,
+                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                label = "playPauseMorph",
+                            ) { playing ->
+                                MochiLucideIcon(
+                                    name = if (playing) "pause" else "play",
+                                    size = 30.dp,
+                                    tint = Color(0xFF1C1720),
+                                    style = MochiIconStyle.Filled,
+                                    contentDescription = if (playing) "暂停" else "播放歌曲",
+                                )
+                            }
                         }
                         TransportButton(icon = "skip-forward", label = "下一首", onClick = onNext)
                     }
@@ -630,6 +636,40 @@ private fun Modifier.graphicsLayerScale(scale: Float): Modifier =
         scaleY = scale
     }
 
+@Composable
+private fun KaraokeLyricText(
+    text: String,
+    fontSize: Float,
+    opacity: Float,
+    fill: Float,
+    focused: Boolean,
+) {
+    val style = TextStyle(
+        fontSize = fontSize.sp,
+        fontWeight = FontWeight.Bold,
+        lineHeight = (fontSize * 1.22f).sp,
+        textAlign = TextAlign.Start,
+    )
+    if (!focused) {
+        Text(text = text, style = style, color = Color.White.copy(alpha = opacity))
+        return
+    }
+    Box {
+        Text(text = text, style = style, color = Color.White.copy(alpha = 0.38f))
+        Text(
+            text = text,
+            style = style,
+            color = Color.White,
+            modifier = Modifier.drawWithContent {
+                val clipWidth = size.width * fill.coerceIn(0f, 1f)
+                clipRect(right = clipWidth) {
+                    this@drawWithContent.drawContent()
+                }
+            },
+        )
+    }
+}
+
 private const val LyricCascadeSpringStiffness = 171.27f
 
 @Composable
@@ -749,26 +789,12 @@ private fun LyricLineRow(
                     modifier = Modifier.padding(bottom = max(4f, lineGap * 0.35f).dp),
                 )
             }
-            Text(
+            KaraokeLyricText(
                 text = line.text,
-                style = TextStyle(
-                    fontSize = fontSize.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = (fontSize * 1.22f).sp,
-                    textAlign = TextAlign.Start,
-                ),
-                color = Color.White.copy(alpha = if (isFocus) 1f else opacity),
-                modifier = if (isFocus) {
-                    Modifier.drawWithContent {
-                        drawContent()
-                        drawRect(
-                            color = Color(0x66F3E6D4),
-                            size = androidx.compose.ui.geometry.Size(size.width * karaokeFill.coerceIn(0f, 1f), size.height),
-                        )
-                    }
-                } else {
-                    Modifier
-                },
+                fontSize = fontSize,
+                opacity = if (isFocus) 1f else opacity,
+                fill = if (isFocus) karaokeFill else 0f,
+                focused = isFocus,
             )
             if (!line.translation.isNullOrBlank()) {
                 Text(
@@ -879,6 +905,7 @@ private fun LyricsStage(
     lines: List<LyricLine>,
     activeIndex: Int,
     currentMs: Long,
+    durationMs: Long,
     searching: Boolean,
     isPlaying: Boolean,
     onRetry: () -> Unit,
@@ -1016,10 +1043,9 @@ private fun LyricsStage(
                         translationSize = translationSize,
                         contentWidth = contentWidth,
                         cascadeOffset = cascade.value,
-                        karaokeFill = lines.getOrNull(activeIndex)?.let { line ->
-                            val next = lines.getOrNull(activeIndex + 1)?.timeMs
-                                ?: ((lines.lastOrNull()?.timeMs ?: currentMs) + 4_000L)
-                            karaokeFill(line, next, currentMs)
+                        karaokeFill = lines.getOrNull(index)?.let { current ->
+                            val next = lines.getOrNull(index + 1)?.timeMs ?: durationMs.coerceAtLeast(current.timeMs + 4_000L)
+                            karaokeFill(current, lyricFillEndMs(current, next), currentMs)
                         } ?: 0f,
                         onClick = {
                             onSeekToLine(line)
