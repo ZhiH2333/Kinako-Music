@@ -61,7 +61,9 @@ import ui.feice.mochi.basic.MochiIconDropdown
 import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSegmentedDefaults
+import ui.feice.mochi.basic.MochiLazySheetScaffold
 import ui.feice.mochi.basic.MochiSheet
+import ui.feice.mochi.basic.MochiSheetDetent
 import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiWavyProgressBar
 import ui.feice.mochi.basic.Text
@@ -102,7 +104,7 @@ fun PlayerScreen(
     val song = state.currentSong(queue)
     val favorite = state.isFavorite(song.id)
     val styles = MochiTheme.textStyles
-    val queueSheet = rememberMochiSheetState()
+    val queueSheet = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     var menuOpen by remember { mutableStateOf(false) }
 
     val durationMs = song.durationSeconds * 1000L
@@ -415,42 +417,43 @@ fun PlayerScreen(
         }
 
         MochiSheet(state = queueSheet) {
-            Column(Modifier.fillMaxSize()) {
-                MochiSheetHeader(
-                    title = "播放队列",
-                    actions = {
-                        MochiIconButton(onClick = { queueSheet.hide() }, size = 44.dp) {
-                            MochiLucideIcon("x", size = 18.dp, contentDescription = "关闭队列")
-                        }
-                    },
-                )
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    item {
-                        MochiListSection {
-                            queue.forEachIndexed { idx, track ->
-                                val active = idx == state.index
-                                MochiListRow(
-                                    title = track.title,
-                                    subtitle = track.artist,
-                                    value = formatTime(track.durationSeconds),
-                                    selected = active,
-                                    onClick = {
-                                        onSelectFromQueue(idx)
-                                        queueSheet.hide()
-                                    },
-                                    leadingStyle = MochiListLeadingStyle.Tile,
-                                    leadingSize = 40.dp,
-                                    leading = {
-                                        AlbumArtwork(
-                                            bitmap = bitmaps[track.id],
-                                            seedColor = Color(track.seedColorArgb),
-                                            cornerRadius = 8.dp,
-                                            iconSize = 16.dp,
-                                            modifier = Modifier.size(40.dp),
-                                        )
-                                    },
-                                )
+            MochiLazySheetScaffold(
+                header = {
+                    MochiSheetHeader(
+                        title = "播放队列",
+                        actions = {
+                            MochiIconButton(onClick = { queueSheet.hide() }, size = 44.dp) {
+                                MochiLucideIcon("x", size = 18.dp, contentDescription = "关闭队列")
                             }
+                        },
+                    )
+                },
+            ) {
+                item {
+                    MochiListSection {
+                        queue.forEachIndexed { idx, track ->
+                            val active = idx == state.index
+                            MochiListRow(
+                                title = track.title,
+                                subtitle = track.artist,
+                                value = formatTime(track.durationSeconds),
+                                selected = active,
+                                onClick = {
+                                    onSelectFromQueue(idx)
+                                    queueSheet.hide()
+                                },
+                                leadingStyle = MochiListLeadingStyle.Tile,
+                                leadingSize = 40.dp,
+                                leading = {
+                                    AlbumArtwork(
+                                        bitmap = bitmaps[track.id],
+                                        seedColor = Color(track.seedColorArgb),
+                                        cornerRadius = 8.dp,
+                                        iconSize = 16.dp,
+                                        modifier = Modifier.size(40.dp),
+                                    )
+                                },
+                            )
                         }
                     }
                 }

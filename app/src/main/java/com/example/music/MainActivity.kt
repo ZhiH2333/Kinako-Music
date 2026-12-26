@@ -53,6 +53,7 @@ import ui.feice.mochi.basic.MochiTabBarDefaults
 import ui.feice.mochi.basic.MochiTabItem
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.basic.MochiSheetDetent
 import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.basic.rememberMochiToastState
 import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
@@ -124,7 +125,7 @@ private fun MusicApp() {
     var albumSearchQuery by rememberSaveable { mutableStateOf("") }
     var fetchingAll by remember { mutableStateOf(false) }
     var detailAlbum by remember { mutableStateOf<Album?>(null) }
-    val albumSheetState = rememberMochiSheetState()
+    val albumSheetState = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     val toast = rememberMochiToastState()
     val scope = rememberCoroutineScope()
     val playback = remember { PlaybackController(context) }
