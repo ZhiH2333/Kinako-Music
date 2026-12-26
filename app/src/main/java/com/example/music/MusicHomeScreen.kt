@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ui.feice.mochi.basic.MochiBarIconButton
@@ -105,7 +106,10 @@ fun MusicHomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(text = shelf.title, style = styles.titleLarge)
+                    Text(
+                        text = shelf.title,
+                        style = styles.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    )
                     if (shelf.albums.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),

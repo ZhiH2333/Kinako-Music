@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiButtonDefaults
@@ -53,6 +54,7 @@ import ui.feice.mochi.basic.MochiTabBarDefaults
 import ui.feice.mochi.basic.MochiTabItem
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.basic.MochiSheetDetent
 import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.basic.rememberMochiToastState
 import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
@@ -124,7 +126,7 @@ private fun MusicApp() {
     var albumSearchQuery by rememberSaveable { mutableStateOf("") }
     var fetchingAll by remember { mutableStateOf(false) }
     var detailAlbum by remember { mutableStateOf<Album?>(null) }
-    val albumSheetState = rememberMochiSheetState()
+    val albumSheetState = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     val toast = rememberMochiToastState()
     val scope = rememberCoroutineScope()
     val playback = remember { PlaybackController(context) }
@@ -211,11 +213,12 @@ private fun MusicApp() {
 
         if (settings.autoFetchMetadata && (force || !existing.metadataFetched)) {
             val fetched = MetadataRepository.fetchTrackMetadata(song)
-            merged = merged.copy(
-                album = song.album.ifBlank { fetched.album } ?: merged.album,
-                year = song.year.ifBlank { fetched.year } ?: merged.year,
-                genre = fetched.genre ?: song.genre.ifBlank { null } ?: merged.genre,
-                artworkUrl = fetched.artworkUrl ?: song.artworkUrl ?: merged.artworkUrl,
+            val latest = enrichments[song.id] ?: merged
+            merged = latest.copy(
+                album = song.album.ifBlank { fetched.album } ?: latest.album,
+                year = song.year.ifBlank { fetched.year } ?: latest.year,
+                genre = fetched.genre ?: song.genre.ifBlank { null } ?: latest.genre,
+                artworkUrl = fetched.artworkUrl ?: song.artworkUrl ?: latest.artworkUrl,
                 metadataFetched = true,
             )
             enrichments[song.id] = merged
@@ -234,12 +237,45 @@ private fun MusicApp() {
             }
         }
 
-        if (settings.autoFetchLyrics && (force || merged.lyricsSource == LyricsSource.None)) {
-            enrichments[song.id] = merged.copy(lyricsSource = LyricsSource.Searching)
-            val local = LocalLibrary.readLocalLyrics(song)
-            val (lines, source) = MetadataRepository.fetchLyrics(song, forceRefresh = force, localLyrics = local)
-            merged = merged.copy(lyrics = lines, lyricsSource = source)
-            enrichments[song.id] = merged
+    }
+
+    suspend fun loadLyrics(song: Song, force: Boolean = false, localOnly: Boolean = false) {
+        if (song.id == placeholderSong.id) return
+        val existing = enrichments[song.id] ?: SongEnrichment()
+        if (!force && lyricsResolved(existing.lyricsSource)) return
+
+        val local = LocalLibrary.readLocalLyrics(song)
+        val cached = if (force || localOnly) null else MetadataRepository.cachedLyrics(song.id)
+        val ready = preferLocalLyrics(local, cached)
+        if (ready != null) {
+            if (local.isNotEmpty()) {
+                MetadataRepository.fetchLyrics(song, localLyrics = local)
+            }
+            val latest = enrichments[song.id] ?: existing
+            enrichments[song.id] = latest.copy(lyrics = ready.first, lyricsSource = ready.second)
+            return
+        }
+        if (localOnly || (!force && !settings.autoFetchLyrics)) return
+
+        val beforeSearch = enrichments[song.id] ?: existing
+        enrichments[song.id] = beforeSearch.copy(lyricsSource = LyricsSource.Searching)
+        try {
+            val (lines, source) = MetadataRepository.fetchLyrics(
+                song,
+                forceRefresh = force,
+                localLyrics = emptyList(),
+            )
+            val latest = enrichments[song.id] ?: beforeSearch
+            enrichments[song.id] = latest.copy(lyrics = lines, lyricsSource = source)
+        } catch (cancelled: CancellationException) {
+            val latest = enrichments[song.id]
+            if (latest?.lyricsSource == LyricsSource.Searching) {
+                enrichments[song.id] = latest.copy(
+                    lyrics = beforeSearch.lyrics,
+                    lyricsSource = beforeSearch.lyricsSource,
+                )
+            }
+            throw cancelled
         }
     }
 
@@ -247,7 +283,10 @@ private fun MusicApp() {
         if (fetchingAll) return
         scope.launch {
             fetchingAll = true
-            queue.forEach { song -> enrichSong(song, force = true) }
+            queue.forEach { song ->
+                enrichSong(song, force = true)
+                loadLyrics(song, force = true)
+            }
             fetchingAll = false
             toast.show("已完成曲库封面与歌词刷新")
         }
@@ -342,17 +381,29 @@ private fun MusicApp() {
         listenStore.saveFavorites(player.favorites)
     }
 
-    LaunchedEffect(currentSong.id, settings.autoFetchMetadata, settings.autoFetchLyrics) {
+    LaunchedEffect(currentSong.id, settings.autoFetchMetadata) {
         enrichSong(currentSong, force = false)
     }
 
     LaunchedEffect(queue.size, settings.autoFetchMetadata) {
         if (!settings.autoFetchMetadata) return@LaunchedEffect
         for (song in queue) {
-            if (song.id != currentSong.id && enrichments[song.id] == null) {
+            if (song.id != currentSong.id && enrichments[song.id]?.metadataFetched != true) {
                 enrichSong(song, force = false)
             }
         }
+    }
+
+    val lyricQueueKey = queue.joinToString(separator = ",") { it.id }
+    LaunchedEffect(lyricQueueKey, currentSong.id, settings.autoFetchLyrics) {
+        if (queue.isEmpty()) return@LaunchedEffect
+        val ordered = buildList {
+            queue.firstOrNull { it.id == currentSong.id }?.let(::add)
+            queue.filter { it.id != currentSong.id }.forEach(::add)
+        }
+        ordered.forEach { song -> loadLyrics(song, force = false, localOnly = true) }
+        if (!settings.autoFetchLyrics) return@LaunchedEffect
+        ordered.forEach { song -> loadLyrics(song, force = false) }
     }
 
     val materials = if (settings.glassMaterials) mochiGlassMaterials() else MochiMaterials()
@@ -409,7 +460,7 @@ private fun MusicApp() {
                             },
                             onRefetchMetadata = {
                                 scope.launch {
-                                    enrichSong(currentSong, force = true)
+                                    loadLyrics(currentSong, force = true)
                                     toast.show("已重新搜寻歌词")
                                 }
                             },

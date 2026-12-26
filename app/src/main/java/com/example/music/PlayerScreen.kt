@@ -1,9 +1,12 @@
 package com.example.music
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -39,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -61,7 +65,9 @@ import ui.feice.mochi.basic.MochiIconDropdown
 import ui.feice.mochi.basic.MochiItem
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSegmentedDefaults
+import ui.feice.mochi.basic.MochiLazySheetScaffold
 import ui.feice.mochi.basic.MochiSheet
+import ui.feice.mochi.basic.MochiSheetDetent
 import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiWavyProgressBar
 import ui.feice.mochi.basic.Text
@@ -74,10 +80,6 @@ import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.theme.MochiTheme
 
 private val VisualModeLabels = persistentListOf("封面", "歌词")
-private val PlayerMenuItems = persistentListOf(
-    MochiItem("查看歌词"),
-    MochiItem("重新搜寻歌词"),
-)
 
 @Composable
 fun PlayerScreen(
@@ -102,8 +104,15 @@ fun PlayerScreen(
     val song = state.currentSong(queue)
     val favorite = state.isFavorite(song.id)
     val styles = MochiTheme.textStyles
-    val queueSheet = rememberMochiSheetState()
+    val queueSheet = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     var menuOpen by remember { mutableStateOf(false) }
+    val menuItems = remember(enrichment.lyricsSource) {
+        persistentListOf(
+            MochiItem(lyricsSourceMenuLabel(enrichment.lyricsSource)),
+            MochiItem("查看歌词", divider = true),
+            MochiItem("重新搜寻歌词"),
+        )
+    }
 
     val durationMs = song.durationSeconds * 1000L
     val currentSeconds = (song.durationSeconds * state.progress).toInt()
@@ -166,12 +175,12 @@ fun PlayerScreen(
                 MochiIconDropdown(
                     expanded = menuOpen,
                     onExpandedChange = { menuOpen = it },
-                    items = PlayerMenuItems,
+                    items = menuItems,
                     onItemClick = { index ->
                         menuOpen = false
                         when (index) {
-                            0 -> onVisualModeChange(PlayerVisualMode.Lyrics)
-                            1 -> onRefetchMetadata()
+                            1 -> onVisualModeChange(PlayerVisualMode.Lyrics)
+                            2 -> onRefetchMetadata()
                         }
                     },
                     size = 44.dp,
@@ -204,7 +213,7 @@ fun PlayerScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = song.title,
-                            style = styles.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            style = styles.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -252,7 +261,6 @@ fun PlayerScreen(
                         LyricsStage(
                             lines = lyrics,
                             activeIndex = activeLineIdx,
-                            source = enrichment.lyricsSource,
                             searching = enrichment.lyricsSource == LyricsSource.Searching,
                             onRetry = onRefetchMetadata,
                             onSeekToLine = { line ->
@@ -275,7 +283,7 @@ fun PlayerScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = song.title,
-                            style = styles.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                            style = styles.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -314,11 +322,7 @@ fun PlayerScreen(
                     color = Color.White.copy(alpha = 0.78f),
                 )
                 Text(
-                    text = if (visualMode == PlayerVisualMode.Lyrics) {
-                        enrichment.lyricsSource.label
-                    } else {
-                        enrichment.album ?: song.album
-                    },
+                    text = enrichment.album ?: song.album,
                     style = styles.footnote,
                     color = Color.White.copy(alpha = 0.7f),
                     maxLines = 1,
@@ -415,42 +419,43 @@ fun PlayerScreen(
         }
 
         MochiSheet(state = queueSheet) {
-            Column(Modifier.fillMaxSize()) {
-                MochiSheetHeader(
-                    title = "播放队列",
-                    actions = {
-                        MochiIconButton(onClick = { queueSheet.hide() }, size = 44.dp) {
-                            MochiLucideIcon("x", size = 18.dp, contentDescription = "关闭队列")
-                        }
-                    },
-                )
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    item {
-                        MochiListSection {
-                            queue.forEachIndexed { idx, track ->
-                                val active = idx == state.index
-                                MochiListRow(
-                                    title = track.title,
-                                    subtitle = track.artist,
-                                    value = formatTime(track.durationSeconds),
-                                    selected = active,
-                                    onClick = {
-                                        onSelectFromQueue(idx)
-                                        queueSheet.hide()
-                                    },
-                                    leadingStyle = MochiListLeadingStyle.Tile,
-                                    leadingSize = 40.dp,
-                                    leading = {
-                                        AlbumArtwork(
-                                            bitmap = bitmaps[track.id],
-                                            seedColor = Color(track.seedColorArgb),
-                                            cornerRadius = 8.dp,
-                                            iconSize = 16.dp,
-                                            modifier = Modifier.size(40.dp),
-                                        )
-                                    },
-                                )
+            MochiLazySheetScaffold(
+                header = {
+                    MochiSheetHeader(
+                        title = "播放队列",
+                        actions = {
+                            MochiIconButton(onClick = { queueSheet.hide() }, size = 44.dp) {
+                                MochiLucideIcon("x", size = 18.dp, contentDescription = "关闭队列")
                             }
+                        },
+                    )
+                },
+            ) {
+                item {
+                    MochiListSection {
+                        queue.forEachIndexed { idx, track ->
+                            val active = idx == state.index
+                            MochiListRow(
+                                title = track.title,
+                                subtitle = track.artist,
+                                value = formatTime(track.durationSeconds),
+                                selected = active,
+                                onClick = {
+                                    onSelectFromQueue(idx)
+                                    queueSheet.hide()
+                                },
+                                leadingStyle = MochiListLeadingStyle.Tile,
+                                leadingSize = 40.dp,
+                                leading = {
+                                    AlbumArtwork(
+                                        bitmap = bitmaps[track.id],
+                                        seedColor = Color(track.seedColorArgb),
+                                        cornerRadius = 8.dp,
+                                        iconSize = 16.dp,
+                                        modifier = Modifier.size(40.dp),
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -508,10 +513,65 @@ private fun Modifier.graphicsLayerScale(scale: Float): Modifier =
     }
 
 @Composable
+private fun LyricLineRow(
+    line: LyricLine,
+    active: Boolean,
+    distance: Int,
+    blurEnabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val motion = spring<Float>(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
+    val targetScale = if (active) 1f else 0.94f
+    val targetAlpha = when {
+        active -> 1f
+        distance <= 1 -> 0.55f
+        distance == 2 -> 0.38f
+        else -> 0.28f
+    }
+    val scale by animateFloatAsState(targetValue = targetScale, animationSpec = motion, label = "lyricScale")
+    val alpha by animateFloatAsState(targetValue = targetAlpha, animationSpec = motion, label = "lyricAlpha")
+    val blurRadius = when {
+        !blurEnabled || active || Build.VERSION.SDK_INT < 31 -> 0.dp
+        distance <= 1 -> 0.6.dp
+        distance == 2 -> 1.8.dp
+        else -> 3.dp
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                this.alpha = alpha
+            }
+            .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+    ) {
+        Text(
+            text = line.text,
+            style = MochiTheme.textStyles.titleLarge.copy(
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+            ),
+            color = Color.White,
+        )
+        if (!line.translation.isNullOrBlank()) {
+            Text(
+                text = line.translation,
+                style = MochiTheme.textStyles.subhead.copy(
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = Color.White.copy(alpha = 0.78f),
+            )
+        }
+    }
+}
+
+@Composable
 private fun LyricsStage(
     lines: List<LyricLine>,
     activeIndex: Int,
-    source: LyricsSource,
     searching: Boolean,
     onRetry: () -> Unit,
     onSeekToLine: (LyricLine) -> Unit,
@@ -557,12 +617,6 @@ private fun LyricsStage(
                     Text("正在搜寻歌词", style = MochiTheme.textStyles.body, color = Color.White)
                 } else {
                     Text("没有找到歌词", style = MochiTheme.textStyles.titleMedium, color = Color.White)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = source.label,
-                        style = MochiTheme.textStyles.footnote,
-                        color = Color.White.copy(alpha = 0.7f),
-                    )
                     Spacer(Modifier.height(16.dp))
                     MochiButton(onClick = onRetry) { Text("重新搜寻歌词") }
                 }
@@ -575,38 +629,15 @@ private fun LyricsStage(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 itemsIndexed(lines, key = { i, item -> "${item.timeMs}-$i" }) { index, line ->
-                    val active = index == activeIndex
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                userBrowsing = false
-                                onSeekToLine(line)
-                            }
-                            .padding(vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = line.text,
-                            style = MochiTheme.textStyles.titleLarge.copy(
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
-                            color = Color.White.copy(alpha = if (active) 1f else 0.46f),
-                        )
-                        if (!line.translation.isNullOrBlank()) {
-                            Text(
-                                text = line.translation,
-                                style = MochiTheme.textStyles.subhead,
-                                color = Color.White.copy(alpha = if (active) 0.78f else 0.36f),
-                            )
-                        }
-                    }
-                }
-                item(key = "lyrics-source") {
-                    Text(
-                        text = source.label,
-                        style = MochiTheme.textStyles.footnote,
-                        color = Color.White.copy(alpha = 0.5f),
-                        modifier = Modifier.padding(top = 8.dp),
+                    LyricLineRow(
+                        line = line,
+                        active = index == activeIndex,
+                        distance = if (activeIndex < 0) 3 else abs(index - activeIndex),
+                        blurEnabled = !userBrowsing,
+                        onClick = {
+                            userBrowsing = false
+                            onSeekToLine(line)
+                        },
                     )
                 }
             }
