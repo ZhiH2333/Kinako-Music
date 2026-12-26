@@ -2,10 +2,16 @@ package com.example.music
 
 import java.io.Serializable
 
+data class LyricWord(
+    val timeMs: Long,
+    val text: String,
+) : Serializable
+
 data class LyricLine(
     val timeMs: Long,
     val text: String,
     val translation: String? = null,
+    val words: List<LyricWord> = emptyList(),
 ) : Serializable
 
 data class Song(
@@ -103,6 +109,43 @@ val placeholderSong = Song(
 )
 
 private val LrcTagRegex = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
+private val LrcWordTagRegex = Regex("""<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>""")
+
+private fun lrcTimestampMs(match: MatchResult, offsetMs: Long): Long? {
+    val min = match.groupValues[1].toLongOrNull() ?: return null
+    val sec = match.groupValues[2].toLongOrNull() ?: return null
+    val fracStr = match.groupValues[3]
+    val millis = when (fracStr.length) {
+        0 -> 0L
+        1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
+        2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
+        else -> fracStr.take(3).toLongOrNull() ?: 0L
+    }
+    return ((min * 60L + sec) * 1000L + millis + offsetMs).coerceAtLeast(0L)
+}
+
+private fun parseEnhancedLyricContent(
+    content: String,
+    lineTimeMs: Long,
+    offsetMs: Long,
+): Pair<String, List<LyricWord>> {
+    val matches = LrcWordTagRegex.findAll(content).toList()
+    if (matches.isEmpty()) return content.trim() to emptyList()
+    val words = mutableListOf<LyricWord>()
+    val prefix = content.substring(0, matches.first().range.first)
+    if (prefix.isNotBlank()) {
+        words += LyricWord(lineTimeMs, prefix)
+    }
+    for (index in matches.indices) {
+        val segmentStart = matches[index].range.last + 1
+        val segmentEnd = matches.getOrNull(index + 1)?.range?.first ?: content.length
+        val segment = content.substring(segmentStart, segmentEnd)
+        if (segment.isEmpty()) continue
+        val wordTimeMs = lrcTimestampMs(matches[index], offsetMs) ?: continue
+        words += LyricWord(wordTimeMs, segment)
+    }
+    return content.replace(LrcWordTagRegex, "").trim() to words
+}
 
 fun parseLrc(raw: String, offsetMs: Long = 0L): List<LyricLine> {
     if (raw.isBlank()) return emptyList()
@@ -110,24 +153,17 @@ fun parseLrc(raw: String, offsetMs: Long = 0L): List<LyricLine> {
     for (line in raw.lineSequence()) {
         val matches = LrcTagRegex.findAll(line).toList()
         if (matches.isEmpty()) continue
-        val text = line.replace(LrcTagRegex, "").trim()
-        if (text.isEmpty()) continue
+        val content = line.replace(LrcTagRegex, "")
+        if (content.isBlank()) continue
         for (match in matches) {
-            val min = match.groupValues[1].toLongOrNull() ?: continue
-            val sec = match.groupValues[2].toLongOrNull() ?: continue
-            val fracStr = match.groupValues[3]
-            val millis = when (fracStr.length) {
-                0 -> 0L
-                1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
-                2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
-                else -> fracStr.take(3).toLongOrNull() ?: 0L
-            }
-            val timeMs = ((min * 60L + sec) * 1000L + millis + offsetMs).coerceAtLeast(0L)
+            val timeMs = lrcTimestampMs(match, offsetMs) ?: continue
+            val (text, words) = parseEnhancedLyricContent(content, timeMs, offsetMs)
+            if (text.isEmpty()) continue
             val previous = result.lastOrNull()
             if (previous != null && previous.timeMs == timeMs && previous.translation == null && previous.text != text) {
                 result[result.lastIndex] = previous.copy(translation = text)
             } else {
-                result += LyricLine(timeMs, text)
+                result += LyricLine(timeMs, text, words = words)
             }
         }
     }
@@ -153,6 +189,38 @@ fun activeLyricIndex(lines: List<LyricLine>, currentMs: Long): Int {
         }
     }
     return active
+}
+
+fun karaokeFill(line: LyricLine, nextLineTimeMs: Long, currentMs: Long): Float {
+    val startMs = line.timeMs
+    if (currentMs <= startMs) return 0f
+    if (nextLineTimeMs <= startMs || currentMs >= nextLineTimeMs) return 1f
+
+    val words = line.words.filter { it.text.isNotEmpty() }
+    if (words.isEmpty()) {
+        return ((currentMs - startMs).toFloat() / (nextLineTimeMs - startMs).toFloat()).coerceIn(0f, 1f)
+    }
+
+    val totalChars = words.sumOf { it.text.length }.coerceAtLeast(1)
+    var filledChars = 0f
+    for (index in words.indices) {
+        val word = words[index]
+        val wordStart = word.timeMs
+        val wordEnd = words.getOrNull(index + 1)?.timeMs ?: nextLineTimeMs
+        val length = word.text.length.toFloat()
+        if (wordEnd <= wordStart) {
+            if (currentMs >= wordStart) filledChars += length
+            continue
+        }
+        when {
+            currentMs >= wordEnd -> filledChars += length
+            currentMs > wordStart -> {
+                val progress = (currentMs - wordStart).toFloat() / (wordEnd - wordStart).toFloat()
+                filledChars += length * progress.coerceIn(0f, 1f)
+            }
+        }
+    }
+    return (filledChars / totalChars.toFloat()).coerceIn(0f, 1f)
 }
 
 fun lyricLineProgress(
