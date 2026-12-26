@@ -19,6 +19,8 @@ enum class LyricsSource(val label: String) {
     None("未加载"),
     Searching("搜寻中"),
     Local("本地歌词"),
+    Embedded("内嵌歌词"),
+    Sidecar("外挂 LRC"),
     OnlineSynced("LRCLIB 同步歌词"),
     OnlinePlain("LRCLIB 文本歌词"),
     QqMusic("QQ 音乐"),
@@ -31,6 +33,7 @@ fun lyricsSourceMenuLabel(source: LyricsSource): String = when (source) {
     LyricsSource.None -> "歌词来源：未加载"
     LyricsSource.Searching -> "歌词来源：搜寻中"
     LyricsSource.Missing, LyricsSource.OfflineFallback -> "未找到歌词"
+    LyricsSource.Local, LyricsSource.Embedded, LyricsSource.Sidecar -> "歌词来源：本地歌词"
     else -> "歌词来源：${source.label}"
 }
 

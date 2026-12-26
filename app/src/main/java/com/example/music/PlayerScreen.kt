@@ -128,6 +128,12 @@ fun PlayerScreen(
     onSelectFromQueue: (Int) -> Unit,
     onRefetchMetadata: () -> Unit,
     bitmaps: Map<String, Bitmap>,
+    onPlayNext: () -> Unit = {},
+    onAppend: () -> Unit = {},
+    onRate: (Int) -> Unit = {},
+    onBookmark: () -> Unit = {},
+    onToggleAb: () -> Unit = {},
+    onCycleSpeed: () -> Unit = {},
 ) {
     val song = state.currentSong(queue)
     val favorite = state.isFavorite(song.id)
@@ -139,6 +145,12 @@ fun PlayerScreen(
             MochiItem(lyricsSourceMenuLabel(enrichment.lyricsSource)),
             MochiItem("查看歌词", divider = true),
             MochiItem("重新搜寻歌词"),
+            MochiItem("下一首播放"),
+            MochiItem("加入播放队列"),
+            MochiItem("评分 5 星"),
+            MochiItem("添加书签"),
+            MochiItem("A-B 循环"),
+            MochiItem("切换播放速度"),
         )
     }
 
@@ -223,6 +235,12 @@ fun PlayerScreen(
                         when (index) {
                             1 -> onVisualModeChange(PlayerVisualMode.Lyrics)
                             2 -> onRefetchMetadata()
+                            3 -> onPlayNext()
+                            4 -> onAppend()
+                            5 -> onRate(5)
+                            6 -> onBookmark()
+                            7 -> onToggleAb()
+                            8 -> onCycleSpeed()
                         }
                     },
                     size = 44.dp,
@@ -444,6 +462,7 @@ fun PlayerScreen(
                         }
 
                         val repeatIcon = when (state.repeatMode) {
+                            RepeatMode.Sequential -> "list-music"
                             RepeatMode.All -> "repeat"
                             RepeatMode.One -> "repeat-1"
                             RepeatMode.Shuffle -> "shuffle"

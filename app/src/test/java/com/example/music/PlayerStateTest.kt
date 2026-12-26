@@ -62,8 +62,9 @@ class PlayerStateTest {
 
     @Test
     fun repeatModesAndFavoritesUpdatePredictably() {
-        val one = PlayerState(index = 1, isPlaying = true, progress = 0.9f).cycleRepeatMode()
-        assertEquals(RepeatMode.One, one.repeatMode)
+        val sequential = PlayerState(index = 1, isPlaying = true, progress = 0.9f).cycleRepeatMode()
+        assertEquals(RepeatMode.One, sequential.repeatMode)
+        val one = sequential
         val looped = one.advanceOnTrackEnd(queue.size)
         assertEquals(1, looped.index)
         assertEquals(0f, looped.progress)

@@ -23,6 +23,32 @@ data class Song(
     val mediaUri: String = "",
     val albumId: Long = 0L,
     val filePath: String = "",
+    val albumArtist: String = "",
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
+    val composer: String = "",
+    val folder: String = "",
+    val path: String = filePath,
+    val mimeType: String = "",
+    val sampleRate: Int = 0,
+    val bitDepth: Int = 0,
+    val bitrate: Int = 0,
+    val channels: Int = 0,
+    val sizeBytes: Long = 0L,
+    val dateAdded: Long = 0L,
+    val rating: Int = 0,
+    val playCount: Int = 0,
+    val lastPlayedAt: Long = 0L,
+    val favorite: Boolean = false,
+    val lyricsText: String = "",
+    val replayGainTrack: Float? = null,
+    val replayGainAlbum: Float? = null,
+    val cueStartMs: Long = 0L,
+    val cueEndMs: Long = 0L,
+    val libraryId: String = "local",
+    val missing: Boolean = false,
+    val lossless: Boolean = false,
+    val durationMs: Long = durationSeconds * 1000L,
 ) : Serializable {
     val primaryArtist: String
         get() = artist
@@ -31,6 +57,14 @@ data class Song(
             .substringBefore(",")
             .substringBefore("(")
             .trim()
+
+    val displayAlbumArtist: String
+        get() = albumArtist.ifBlank { artist }
+
+    val formatLabel: String
+        get() = mimeType.substringAfterLast('/').ifBlank {
+            path.ifBlank { filePath }.substringAfterLast('.', "").uppercase()
+        }.ifBlank { "AUDIO" }.uppercase()
 }
 
 data class Album(
@@ -42,6 +76,19 @@ data class Album(
     val artworkUrl: String?,
     val seedColorArgb: Long,
     val tracks: List<Song> = emptyList(),
+)
+
+data class ArtistGroup(
+    val name: String,
+    val trackCount: Int,
+    val albumCount: Int,
+    val seedColorArgb: Long,
+)
+
+data class FolderGroup(
+    val path: String,
+    val name: String,
+    val trackCount: Int,
 )
 
 val placeholderSong = Song(
@@ -57,7 +104,7 @@ val placeholderSong = Song(
 
 private val LrcTagRegex = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
 
-fun parseLrc(raw: String): List<LyricLine> {
+fun parseLrc(raw: String, offsetMs: Long = 0L): List<LyricLine> {
     if (raw.isBlank()) return emptyList()
     val result = mutableListOf<LyricLine>()
     for (line in raw.lineSequence()) {
@@ -75,7 +122,7 @@ fun parseLrc(raw: String): List<LyricLine> {
                 2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
                 else -> fracStr.take(3).toLongOrNull() ?: 0L
             }
-            val timeMs = (min * 60L + sec) * 1000L + millis
+            val timeMs = ((min * 60L + sec) * 1000L + millis + offsetMs).coerceAtLeast(0L)
             val previous = result.lastOrNull()
             if (previous != null && previous.timeMs == timeMs && previous.translation == null && previous.text != text) {
                 result[result.lastIndex] = previous.copy(translation = text)
@@ -108,10 +155,6 @@ fun activeLyricIndex(lines: List<LyricLine>, currentMs: Long): Int {
     return active
 }
 
-/**
- * Smooth 0..1 fill progress across the currently active lyric line, driving the
- * Apple Music–style left-to-right luminous sweep.
- */
 fun lyricLineProgress(
     lines: List<LyricLine>,
     activeIndex: Int,
@@ -129,10 +172,6 @@ fun lyricLineProgress(
     return ((currentMs - startMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
 }
 
-/**
- * Detects an intro or instrumental gap (>= 4.5s) and returns 0..1 progress so the UI
- * can display Apple Music's breathing three-dot interlude indicator.
- */
 fun interludeProgress(
     lines: List<LyricLine>,
     activeIndex: Int,
@@ -159,19 +198,49 @@ fun interludeProgress(
 }
 
 fun buildLocalAlbums(tracks: List<Song>): List<Album> =
-    tracks.groupBy { it.album }.values.map { group ->
-        val lead = group.first()
+    tracks.groupBy { "${it.displayAlbumArtist}\u0000${it.album}" }.values.map { group ->
+        val lead = group.minBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
+        val ordered = group.sortedWith(
+            compareBy<Song> { if (it.discNumber > 0) it.discNumber else 1 }
+                .thenBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
+                .thenBy { it.title.lowercase() },
+        )
         Album(
-            id = "local-${lead.album}",
+            id = "local-${lead.displayAlbumArtist}-${lead.album}",
             title = lead.album,
-            artist = lead.artist,
+            artist = lead.displayAlbumArtist,
             year = lead.year,
             genre = lead.genre,
             artworkUrl = group.firstNotNullOfOrNull { it.artworkUrl },
             seedColorArgb = lead.seedColorArgb,
-            tracks = group,
+            tracks = ordered,
         )
     }
+
+fun buildArtists(tracks: List<Song>): List<ArtistGroup> =
+    tracks.groupBy { it.displayAlbumArtist.ifBlank { it.artist } }.map { (name, songs) ->
+        ArtistGroup(
+            name = name,
+            trackCount = songs.size,
+            albumCount = songs.map { it.album }.distinct().size,
+            seedColorArgb = seedColorArgb(name),
+        )
+    }.sortedBy { it.name.lowercase() }
+
+fun buildFolders(tracks: List<Song>): List<FolderGroup> =
+    tracks.groupBy { it.folder.ifBlank { "未知文件夹" } }.map { (path, songs) ->
+        FolderGroup(
+            path = path,
+            name = path.substringAfterLast('/').ifBlank { path },
+            trackCount = songs.size,
+        )
+    }.sortedBy { it.path.lowercase() }
+
+fun fallbackLyricsFor(song: Song): List<LyricLine> = listOf(
+    LyricLine(0L, song.title, song.artist),
+    LyricLine(8_000L, if (song.hasVocals) "暂未获取到歌词" else "纯音乐，暂无歌词"),
+    LyricLine(20_000L, "可在歌曲信息中重新搜寻歌词，或放入同名 LRC 文件"),
+)
 
 fun seedColorArgb(seed: String): Long {
     val palette = longArrayOf(
@@ -191,4 +260,12 @@ fun seedColorArgb(seed: String): Long {
 fun formatTime(seconds: Int): String {
     val safe = seconds.coerceAtLeast(0)
     return "${safe / 60}:${(safe % 60).toString().padStart(2, '0')}"
+}
+
+fun formatTimeMs(ms: Long): String = formatTime((ms / 1000L).toInt())
+
+fun looksLossless(mime: String, path: String): Boolean {
+    val token = "${mime.lowercase()} ${path.lowercase()}"
+    return listOf("flac", "alac", "wav", "aiff", "aif", "ape", "wavpack", "wv", "tak", "dsf", "dff", "audio/raw")
+        .any { it in token }
 }

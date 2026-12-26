@@ -4,6 +4,7 @@ import java.io.Serializable
 import ui.feice.mochi.theme.PaletteStyle
 
 enum class RepeatMode(val label: String) {
+    Sequential("顺序播放"),
     All("列表循环"),
     One("单曲循环"),
     Shuffle("随机播放"),
@@ -20,22 +21,60 @@ enum class PaletteChoice(val label: String, val style: PaletteStyle) {
     Neutral("克制", PaletteStyle.Neutral),
 }
 
+enum class ThemeMode(val label: String) {
+    Dark("深色"),
+    Light("浅色"),
+    System("跟随系统"),
+}
+
 data class AppSettings(
     val dynamicAlbumColor: Boolean = true,
     val pureBlackDark: Boolean = false,
     val palette: PaletteChoice = PaletteChoice.Expressive,
-    val autoFetchMetadata: Boolean = true,
-    val autoFetchLyrics: Boolean = true,
+    val autoFetchMetadata: Boolean = false,
+    val autoFetchLyrics: Boolean = false,
     val defaultVisualMode: PlayerVisualMode = PlayerVisualMode.Cover,
     val glassMaterials: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.Dark,
+    val gapless: Boolean = true,
+    val crossfadeMs: Int = 0,
+    val replayGain: Boolean = false,
+    val equalizerEnabled: Boolean = false,
+    val followSampleRate: Boolean = true,
+    val exclusiveUsb: Boolean = false,
+    val dsdDop: Boolean = false,
+    val lyricsOffsetMs: Long = 0L,
+    val playbackSpeed: Float = 1f,
+    val playbackPitch: Float = 1f,
+    val sleepTimerMinutes: Int = 0,
+    val httpApiEnabled: Boolean = false,
+    val httpApiLan: Boolean = false,
+    val httpApiToken: String = "",
+    val visualizer: Boolean = false,
+    val floatingLyrics: Boolean = false,
+    val musicBrainz: Boolean = false,
+    val chromecast: Boolean = false,
+    val pinEnabled: Boolean = false,
+    val skipSilence: Boolean = false,
+    val channelMode: String = "stereo",
+    val eqBands: String = "0,0,0,0,0",
+    val dspOrder: String = "replaygain,eq,channel,volume",
+    val preferredDeviceId: Int = -1,
+    val resumeOnStart: Boolean = true,
 ) : Serializable
 
 data class PlayerState(
     val index: Int = 0,
     val isPlaying: Boolean = false,
     val progress: Float = 0f,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
     val repeatMode: RepeatMode = RepeatMode.All,
     val favorites: Set<String> = emptySet(),
+    val currentTrackId: String? = null,
+    val speed: Float = 1f,
+    val abStartMs: Long? = null,
+    val abEndMs: Long? = null,
 ) : Serializable {
     fun currentSong(queue: List<Song>): Song =
         if (queue.isEmpty()) placeholderSong else queue[index.coerceIn(queue.indices)]
@@ -43,7 +82,7 @@ data class PlayerState(
     fun select(newIndex: Int, queueSize: Int): PlayerState {
         if (queueSize <= 0) return this
         val clamped = newIndex.coerceIn(0, queueSize - 1)
-        return if (clamped == index) this else copy(index = clamped, progress = 0f)
+        return if (clamped == index) this else copy(index = clamped, progress = 0f, positionMs = 0L)
     }
 
     fun previous(queueSize: Int): PlayerState =
@@ -52,19 +91,21 @@ data class PlayerState(
     fun next(queueSize: Int, randomIndex: ((Int) -> Int)? = null): PlayerState {
         if (queueSize <= 0) return this
         if (repeatMode == RepeatMode.Shuffle && queueSize > 1) {
-            val candidate = randomIndex?.invoke(queueSize)
-                ?: ((index + 2) % queueSize)
+            val candidate = randomIndex?.invoke(queueSize) ?: ((index + 1) % queueSize)
             val target = if (candidate == index) (index + 1) % queueSize else candidate.mod(queueSize)
             return select(target, queueSize)
+        }
+        if (repeatMode == RepeatMode.Sequential && index >= queueSize - 1) {
+            return copy(isPlaying = false, progress = 1f)
         }
         return select((index + 1) % queueSize, queueSize)
     }
 
     fun advanceOnTrackEnd(queueSize: Int, randomIndex: ((Int) -> Int)? = null): PlayerState =
         if (queueSize <= 0) {
-            copy(isPlaying = false, progress = 0f)
+            copy(isPlaying = false, progress = 0f, positionMs = 0L)
         } else if (repeatMode == RepeatMode.One) {
-            copy(progress = 0f)
+            copy(progress = 0f, positionMs = 0L)
         } else {
             next(queueSize, randomIndex)
         }

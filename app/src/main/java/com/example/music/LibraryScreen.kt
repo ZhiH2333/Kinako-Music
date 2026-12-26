@@ -58,11 +58,15 @@ fun LibraryScreen(
             val title = song.title
             val artist = song.artist
             val album = info?.album ?: song.album
+            val lyrics = (info?.lyrics?.joinToString(" ") { it.text } ?: song.lyricsText).lowercase()
             val matchesFilter = favoritesOnly == 0 || player.isFavorite(song.id)
             val matchesQuery = q.isEmpty() ||
                 title.lowercase().contains(q) ||
                 artist.lowercase().contains(q) ||
-                album.lowercase().contains(q)
+                album.lowercase().contains(q) ||
+                song.folder.lowercase().contains(q) ||
+                song.genre.lowercase().contains(q) ||
+                lyrics.contains(q)
             matchesFilter && matchesQuery
         }
     }
@@ -73,7 +77,7 @@ fun LibraryScreen(
             MochiSearchBar(
                 query = query,
                 onQueryChange = { query = it },
-                placeholder = "搜索歌曲、歌手或专辑",
+                placeholder = "搜索歌曲、歌手、专辑、文件夹或歌词",
             )
         },
     ) {
