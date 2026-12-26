@@ -12,6 +12,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -39,7 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 @UnstableApi
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var player: ExoPlayer
     private lateinit var repository: LibraryRepository
@@ -82,9 +83,8 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player)
+        session = MediaLibraryService.MediaLibrarySession.Builder(this, player, libraryCallback)
             .setSessionActivity(activityIntent)
-            .setCallback(sessionCallback)
             .build()
         scope.launch { restoreState() }
         persistJob = scope.launch {
@@ -95,7 +95,8 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibraryService.MediaLibrarySession? =
+        session as? MediaLibraryService.MediaLibrarySession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (!player.playWhenReady) {
@@ -112,6 +113,72 @@ class PlaybackService : MediaSessionService() {
         scope.cancel()
         super.onDestroy()
     }
+
+    private val libraryCallback = object : MediaLibraryService.MediaLibrarySession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult = sessionCallback.onConnect(session, controller)
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ) = sessionCallback.onCustomCommand(session, controller, customCommand, args)
+
+        override fun onGetLibraryRoot(
+            session: MediaLibraryService.MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: MediaLibraryService.LibraryParams?,
+        ) = Futures.immediateFuture(
+            androidx.media3.session.LibraryResult.ofItem(
+                MediaItem.Builder().setMediaId("root").setMediaMetadata(
+                    MediaMetadata.Builder().setTitle("Kinako").setIsBrowsable(true).setIsPlayable(false).build(),
+                ).build(),
+                params,
+            ),
+        )
+
+        override fun onGetChildren(
+            session: MediaLibraryService.MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: MediaLibraryService.LibraryParams?,
+        ): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.LibraryResult<com.google.common.collect.ImmutableList<MediaItem>>> {
+            val songs = runBlocking { repository.allSongs() }
+            val items = when (parentId) {
+                "root" -> listOf(
+                    browseFolder("recent", "最近播放"),
+                    browseFolder("favorites", "收藏"),
+                    browseFolder("albums", "专辑"),
+                    browseFolder("artists", "艺人"),
+                )
+                "favorites" -> songs.filter { it.favorite }.map { it.toMediaItem() }
+                "recent" -> songs.filter { it.lastPlayedAt > 0 }.sortedByDescending { it.lastPlayedAt }.map { it.toMediaItem() }
+                "albums" -> songs.map { it.album }.distinct().map { browseFolder("album:$it", it) }
+                "artists" -> songs.map { it.displayAlbumArtist }.distinct().map { browseFolder("artist:$it", it) }
+                else -> when {
+                    parentId.startsWith("album:") -> songs.filter { it.album == parentId.removePrefix("album:") }.map { it.toMediaItem() }
+                    parentId.startsWith("artist:") -> songs.filter { it.displayAlbumArtist == parentId.removePrefix("artist:") }.map { it.toMediaItem() }
+                    else -> emptyList()
+                }
+            }
+            return Futures.immediateFuture(
+                androidx.media3.session.LibraryResult.ofItemList(
+                    com.google.common.collect.ImmutableList.copyOf(items),
+                    params,
+                ),
+            )
+        }
+    }
+
+    private fun browseFolder(id: String, title: String): MediaItem =
+        MediaItem.Builder().setMediaId(id).setMediaMetadata(
+            MediaMetadata.Builder().setTitle(title).setIsBrowsable(true).setIsPlayable(false).build(),
+        ).build()
 
     private val sessionCallback = object : MediaSession.Callback {
         override fun onConnect(
