@@ -24,6 +24,7 @@ android {
 
 dependencies {
     implementation(libs.activity.compose)
+    implementation(libs.media3.exoplayer)
     implementation(libs.mochi.compose)
     implementation(libs.mochi.icons)
     testImplementation(libs.junit)
