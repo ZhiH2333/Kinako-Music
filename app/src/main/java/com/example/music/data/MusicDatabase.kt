@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LibraryEntity::class,
         ScanStateEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -35,6 +35,12 @@ abstract class MusicDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_tracks_albumArtist ON tracks(albumArtist)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_tracks_rating ON tracks(rating)")
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN lyricsOffsetMs INTEGER NOT NULL DEFAULT 0")
             }
         }
 
@@ -56,7 +62,7 @@ abstract class MusicDatabase : RoomDatabase() {
 
         private fun open(context: Context): MusicDatabase =
             Room.databaseBuilder(context, MusicDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

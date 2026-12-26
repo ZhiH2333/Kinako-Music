@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.music.AppSettings
+import com.example.music.EqPreset
+import com.example.music.LibrarySort
 import com.example.music.PaletteChoice
 import com.example.music.PlayerVisualMode
 import com.example.music.RepeatMode
@@ -58,6 +60,11 @@ class SettingsStore(private val context: Context) {
         val dspOrder = stringPreferencesKey("dspOrder")
         val preferredDeviceId = intPreferencesKey("preferredDeviceId")
         val resumeOnStart = booleanPreferencesKey("resumeOnStart")
+        val librarySort = stringPreferencesKey("librarySort")
+        val scanMinDurationSec = intPreferencesKey("scanMinDurationSec")
+        val hiddenFolders = stringPreferencesKey("hiddenFolders")
+        val lockScreenLyrics = booleanPreferencesKey("lockScreenLyrics")
+        val eqPreset = stringPreferencesKey("eqPreset")
     }
 
     val settings: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -99,6 +106,13 @@ class SettingsStore(private val context: Context) {
             dspOrder = prefs[Keys.dspOrder] ?: "replaygain,eq,channel,volume",
             preferredDeviceId = prefs[Keys.preferredDeviceId] ?: -1,
             resumeOnStart = prefs[Keys.resumeOnStart] ?: true,
+            librarySort = prefs[Keys.librarySort]?.let { runCatching { LibrarySort.valueOf(it) }.getOrNull() }
+                ?: LibrarySort.Title,
+            scanMinDurationSec = prefs[Keys.scanMinDurationSec] ?: 1,
+            hiddenFolders = prefs[Keys.hiddenFolders].orEmpty(),
+            lockScreenLyrics = prefs[Keys.lockScreenLyrics] ?: false,
+            eqPreset = prefs[Keys.eqPreset]?.let { runCatching { EqPreset.valueOf(it) }.getOrNull() }
+                ?: EqPreset.Flat,
         )
     }
 
@@ -139,6 +153,11 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.dspOrder] = next.dspOrder
             prefs[Keys.preferredDeviceId] = next.preferredDeviceId
             prefs[Keys.resumeOnStart] = next.resumeOnStart
+            prefs[Keys.librarySort] = next.librarySort.name
+            prefs[Keys.scanMinDurationSec] = next.scanMinDurationSec
+            prefs[Keys.hiddenFolders] = next.hiddenFolders
+            prefs[Keys.lockScreenLyrics] = next.lockScreenLyrics
+            prefs[Keys.eqPreset] = next.eqPreset.name
         }
     }
 

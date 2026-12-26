@@ -63,6 +63,7 @@ data class Song(
     val missing: Boolean = false,
     val lossless: Boolean = false,
     val durationMs: Long = durationSeconds * 1000L,
+    val lyricsOffsetMs: Long = 0L,
 ) : Serializable {
     val primaryArtist: String
         get() = artist
@@ -308,6 +309,16 @@ fun buildArtists(tracks: List<Song>): List<ArtistGroup> =
             seedColorArgb = seedColorArgb(name),
         )
     }.sortedBy { it.name.lowercase() }
+
+fun buildGenres(tracks: List<Song>): List<Pair<String, Int>> =
+    tracks.groupBy { it.genre.ifBlank { "未知流派" } }
+        .map { (name, songs) -> name to songs.size }
+        .sortedBy { it.first.lowercase() }
+
+fun buildYears(tracks: List<Song>): List<Pair<String, Int>> =
+    tracks.groupBy { it.year.ifBlank { "未知年份" } }
+        .map { (name, songs) -> name to songs.size }
+        .sortedByDescending { it.first }
 
 fun buildFolders(tracks: List<Song>): List<FolderGroup> =
     tracks.groupBy { it.folder.ifBlank { "未知文件夹" } }.map { (path, songs) ->
