@@ -56,9 +56,25 @@ object ListenStats {
     }
 
     fun continueListening(records: Collection<ListenRecord>, songs: List<Song>): List<Song> {
-        val latest = records.filter { it.unfinished }.maxByOrNull { it.lastPlayedAt } ?: return emptyList()
+        val latest = continueRecord(records) ?: return emptyList()
         return songs.filter { it.id == latest.songId }
     }
+
+    fun continueRecord(records: Collection<ListenRecord>): ListenRecord? =
+        records.filter { it.unfinished }.maxByOrNull { it.lastPlayedAt }
+
+    fun recentlyAddedSongs(songs: List<Song>, limit: Int = 12): List<Song> =
+        songs.sortedByDescending { it.dateAdded }.take(limit)
+
+    fun recentlyAddedAlbums(songs: List<Song>, limit: Int = 8): List<Album> =
+        buildLocalAlbums(songs)
+            .sortedByDescending { album -> album.tracks.maxOfOrNull { it.dateAdded } ?: 0L }
+            .take(limit)
+
+    fun favoriteSongs(songs: List<Song>, limit: Int = 12): List<Song> =
+        songs.filter { it.favorite }.take(limit)
+
+    fun shuffledLibrary(songs: List<Song>): List<Song> = songs.shuffled()
 
     fun recentlyPlayed(records: Collection<ListenRecord>, songs: List<Song>, limit: Int = 12): List<Song> {
         val byId = songs.associateBy { it.id }
@@ -120,6 +136,8 @@ object ListenStats {
     fun shelves(records: Collection<ListenRecord>, songs: List<Song>, now: Long): List<RecommendationShelf> {
         val built = listOf(
             RecommendationShelf("继续聆听", songs = continueListening(records, songs)),
+            RecommendationShelf("最近添加", albums = recentlyAddedAlbums(songs), songs = recentlyAddedSongs(songs)),
+            RecommendationShelf("我喜欢", songs = favoriteSongs(songs)),
             RecommendationShelf("最近播放", songs = recentlyPlayed(records, songs)),
             RecommendationShelf("常听", songs = mostPlayed(records, songs)),
             RecommendationShelf("为你推荐", songs = forYou(records, songs, now)),
