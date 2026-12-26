@@ -831,11 +831,12 @@ private fun MusicApp() {
                     .fillMaxSize()
                     .background(MochiTheme.colorScheme.background),
             ) {
-                BackHandler(enabled = browseOpen || collectionTitle != null || statsReport != null || toolsOpen || nasOpen || detailSong != null || lyricPickOpen || lyricEditOpen || artistDetail != null || playlistPickSongs.isNotEmpty()) {
+                BackHandler(enabled = browseOpen || collectionTitle != null || statsReport != null || toolsOpen || nasOpen || detailSong != null || lyricPickOpen || lyricEditOpen || artistDetail != null || playlistPickSongs.isNotEmpty() || detailAlbum != null) {
                     when {
                         lyricEditOpen -> lyricEditOpen = false
                         lyricPickOpen -> lyricPickOpen = false
                         detailSong != null -> detailSong = null
+                        detailAlbum != null -> detailAlbum = null
                         artistDetail != null -> artistDetail = null
                         playlistPickSongs.isNotEmpty() -> playlistPickSongs = emptyList()
                         nasOpen -> nasOpen = false
@@ -1250,7 +1251,30 @@ private fun MusicApp() {
                                                     onPlaySong = { song -> playSongs(library, song) },
                                                     onOpenAlbum = { album ->
                                                         detailAlbum = album
-                                                        if (!wide) albumSheetState.show()
+                                                    },
+                                                    onResumeSong = { song, positionMs ->
+                                                        playSongs(library, song)
+                                                        playback.seekToMs(positionMs)
+                                                    },
+                                                    onShuffleAll = {
+                                                        val shuffled = ListenStats.shuffledLibrary(library)
+                                                        shuffled.firstOrNull()?.let { playSongs(shuffled, it) }
+                                                    },
+                                                    onOpenLibraryShortcut = { shortcut ->
+                                                        when (shortcut) {
+                                                            HomeLibraryShortcut.Playlists -> { browseOpen = true; browseMode = 3 }
+                                                            HomeLibraryShortcut.Artists -> { browseOpen = true; browseMode = 1 }
+                                                            HomeLibraryShortcut.Albums -> tabState.select(2)
+                                                            HomeLibraryShortcut.Songs -> tabState.select(1)
+                                                            HomeLibraryShortcut.RecentlyAdded -> {
+                                                                collectionTitle = "最近添加"
+                                                                collectionSongs = ListenStats.recentlyAddedSongs(library, 40)
+                                                            }
+                                                        }
+                                                    },
+                                                    onOpenRecent = {
+                                                        collectionTitle = "最近添加"
+                                                        collectionSongs = ListenStats.recentlyAddedSongs(library, 40)
                                                     },
                                                     onOpenSettings = {
                                                         nav.push(RouteSettings, MochiPageTransition.MochiCardLift, from = SourceSettings)
@@ -1278,6 +1302,12 @@ private fun MusicApp() {
                                                     onOpenPlaylists = { browseOpen = true; browseMode = 3 },
                                                     onOpenGenres = { browseOpen = true; browseMode = 4 },
                                                     onOpenYears = { browseOpen = true; browseMode = 5 },
+                                                    onOpenAlbums = { tabState.select(2) },
+                                                    onOpenRecent = {
+                                                        collectionTitle = "最近添加"
+                                                        collectionSongs = ListenStats.recentlyAddedSongs(library, 40)
+                                                    },
+                                                    onOpenSongs = { tabState.select(1) },
                                                     onPlayNext = { song -> playback.playNext(song.id) },
                                                     onAppend = { song -> playback.append(song.id) },
                                                     onAddToPlaylist = { song -> playlistPickSongs = listOf(song) },
@@ -1317,7 +1347,6 @@ private fun MusicApp() {
                                                     onQueryChange = { albumSearchQuery = it },
                                                     onOpenAlbum = { album ->
                                                         detailAlbum = album
-                                                        if (!wide) albumSheetState.show()
                                                     },
                                                 )
                                             }
@@ -1336,25 +1365,27 @@ private fun MusicApp() {
                                                 modifier = Modifier
                                                     .align(Alignment.BottomCenter)
                                                     .windowInsetsPadding(WindowInsets.navigationBars)
-                                                    .padding(start = 20.dp, end = 20.dp, bottom = 76.dp),
+                                                    .padding(start = 12.dp, end = 12.dp, bottom = 68.dp),
                                             )
                                         }
                                     }
                                 }
                             }
 
-                            AlbumDetailSheet(
-                                state = albumSheetState,
-                                album = detailAlbum,
-                                bitmaps = bitmaps,
-                                onPlayTrack = { selected, albumTracks ->
-                                    playSongs(albumTracks, selected)
-                                },
-                                onShuffle = { tracks ->
-                                    val shuffled = tracks.shuffled()
-                                    shuffled.firstOrNull()?.let { playSongs(shuffled, it) }
-                                },
-                            )
+                            if (!wide && detailAlbum != null) {
+                                Box(Modifier.fillMaxSize()) {
+                                AlbumDetailScreen(
+                                    album = detailAlbum!!,
+                                    bitmaps = bitmaps,
+                                    onPlayTrack = { selected, albumTracks -> playSongs(albumTracks, selected) },
+                                    onShuffle = { tracks ->
+                                        val shuffled = tracks.shuffled()
+                                        shuffled.firstOrNull()?.let { playSongs(shuffled, it) }
+                                    },
+                                    onBack = { detailAlbum = null },
+                                )
+                                }
+                            }
                         }
                         if (wide && nav.current != RouteSettings) {
                             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -1387,16 +1418,15 @@ private fun MusicApp() {
                                         },
                                         onBack = { artistDetail = null },
                                     )
-                                    detailAlbum != null -> SongCollectionScreen(
-                                        title = detailAlbum!!.title,
-                                        songs = detailAlbum!!.tracks,
-                                        onPlay = { playSongs(detailAlbum!!.tracks, it) },
-                                        onBack = { detailAlbum = null },
-                                        onPlayAll = { songs -> songs.firstOrNull()?.let { playSongs(songs, it) } },
-                                        onShuffle = { songs ->
-                                            val shuffled = songs.shuffled()
+                                    detailAlbum != null -> AlbumDetailScreen(
+                                        album = detailAlbum!!,
+                                        bitmaps = bitmaps,
+                                        onPlayTrack = { selected, albumTracks -> playSongs(albumTracks, selected) },
+                                        onShuffle = { tracks ->
+                                            val shuffled = tracks.shuffled()
                                             shuffled.firstOrNull()?.let { playSongs(shuffled, it) }
                                         },
+                                        onBack = { detailAlbum = null },
                                     )
                                     queue.isNotEmpty() -> playerScreen {}()
                                 }
@@ -1535,7 +1565,7 @@ private fun MiniPlayerAccessory(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(44.dp)
             .background(colors.surfaceContainerHigh, MochiCapsule)
             .mochiNavSource(SourceNowPlaying, cornerRadius = 24.dp, color = colors.surfaceContainerHigh)
             .mochiPressDeform()
@@ -1574,7 +1604,7 @@ private fun MiniPlayerAccessory(
             seedColor = accentColor,
             cornerRadius = 16.dp,
             iconSize = 16.dp,
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier.size(28.dp),
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {

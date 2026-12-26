@@ -71,6 +71,34 @@ class ListenStatsTest {
     }
 
     @Test
+    fun recentlyAddedSortsByDateAdded() {
+        val dated = listOf(
+            song("a", "Morning", "Ada", "Dawn").copy(dateAdded = 10L),
+            song("b", "Night", "Bea", "Dusk").copy(dateAdded = 30L),
+            song("c", "Harbor", "Ada", "Dawn").copy(dateAdded = 20L),
+        )
+        assertEquals(listOf("b", "c", "a"), ListenStats.recentlyAddedSongs(dated).map { it.id })
+    }
+
+    @Test
+    fun continueRecordPicksLatestUnfinishedSong() {
+        val records = listOf(
+            ListenRecord("a", lastPlayedAt = 10, furthestMs = 20_000L, durationMs = 180_000L, counted = true),
+            ListenRecord("b", lastPlayedAt = 40, furthestMs = 40_000L, durationMs = 180_000L, counted = true),
+            ListenRecord("c", lastPlayedAt = 50, furthestMs = 170_000L, durationMs = 180_000L, counted = true),
+        )
+        assertEquals("b", ListenStats.continueRecord(records)?.songId)
+        assertEquals(listOf("b"), ListenStats.continueListening(records, songs).map { it.id })
+    }
+
+    @Test
+    fun shuffledLibraryKeepsEverySongId() {
+        val shuffled = ListenStats.shuffledLibrary(songs)
+        assertEquals(songs.map { it.id }.toSet(), shuffled.map { it.id }.toSet())
+        assertEquals(songs.size, shuffled.size)
+    }
+
+    @Test
     fun weakArtistMatchIsRejected() {
         val candidates = listOf(
             MetingCandidate("晴天 (原唱 周杰伦)", "RyaVocal", "https://example.test/bad"),
