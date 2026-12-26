@@ -50,6 +50,8 @@ class PlaybackService : MediaLibraryService() {
     private var songsById: Map<String, Song> = emptyMap()
     private var equalizer: Equalizer? = null
     private var sleepJob: Job? = null
+    private var sleepEndsAtMs: Long = 0L
+    private var lyricLine: String = ""
     private var persistJob: Job? = null
     private var abStartMs: Long? = null
     private var abEndMs: Long? = null
@@ -197,6 +199,7 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(CMD_SPEED, Bundle.EMPTY))
                 .add(SessionCommand(CMD_AUDIO, Bundle.EMPTY))
                 .add(SessionCommand(CMD_CLEAR_QUEUE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_LYRIC_LINE, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -296,12 +299,28 @@ class PlaybackService : MediaLibraryService() {
                 val songs = args.getInt(EXTRA_SLEEP_SONGS)
                 sleepJob?.cancel()
                 sleepSongsLeft = songs.coerceAtLeast(0)
+                sleepEndsAtMs = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
                 if (minutes > 0) {
                     sleepJob = scope.launch {
-                        delay(minutes * 60_000L)
+                        val total = minutes * 60_000L
+                        val fade = 8_000L
+                        if (total > fade) delay(total - fade)
+                        val startVolume = player.volume
+                        val steps = 16
+                        val wait = (if (total > fade) fade else total) / steps
+                        repeat(steps) { step ->
+                            delay(wait.coerceAtLeast(1L))
+                            player.volume = (startVolume * (1f - (step + 1) / steps.toFloat())).coerceAtLeast(0.02f)
+                        }
                         player.pause()
+                        player.volume = startVolume
+                        sleepEndsAtMs = 0L
                     }
                 }
+            }
+            CMD_LYRIC_LINE -> {
+                lyricLine = args.getString(EXTRA_LYRIC_LINE).orEmpty()
+                applyLyricMetadata()
             }
             CMD_AB -> {
                 abStartMs = args.getLong(EXTRA_AB_START).takeIf { args.containsKey(EXTRA_AB_START) }
@@ -446,7 +465,11 @@ class PlaybackService : MediaLibraryService() {
         val currentSong = songsById[player.currentMediaItem?.mediaId]
             ?: player.currentMediaItem?.mediaId?.let { repository.song(it) }
         val base = AudioPipeline.replayGainVolume(currentSong ?: return, settings.replayGain).coerceAtMost(1f)
-        if (fade > 0 && player.duration > 0 && player.isPlaying) {
+        val sleepFading = sleepJob?.isActive == true && sleepEndsAtMs > 0L &&
+            sleepEndsAtMs - System.currentTimeMillis() <= 8_000L
+        if (sleepFading) {
+            return
+        } else if (fade > 0 && player.duration > 0 && player.isPlaying) {
             val remain = player.duration - player.currentPosition
             player.volume = if (remain in 1 until fade) {
                 (base * remain.toFloat() / fade.toFloat()).coerceIn(0.05f, 1f)
@@ -470,6 +493,7 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_SPEED = "kinako.speed"
         const val CMD_AUDIO = "kinako.audio"
         const val CMD_CLEAR_QUEUE = "kinako.clear_queue"
+        const val CMD_LYRIC_LINE = "kinako.lyric_line"
         const val EXTRA_IDS = "ids"
         const val EXTRA_START_ID = "startId"
         const val EXTRA_ID = "id"
@@ -485,6 +509,25 @@ class PlaybackService : MediaLibraryService() {
         const val EXTRA_AB_CLEAR = "abClear"
         const val EXTRA_SPEED = "speed"
         const val EXTRA_PITCH = "pitch"
+        const val EXTRA_LYRIC_LINE = "lyricLine"
+        const val EXTRA_SLEEP_ENDS = "sleepEnds"
+    }
+
+    private fun applyLyricMetadata() {
+        val index = player.currentMediaItemIndex
+        val item = player.currentMediaItem ?: return
+        val song = songsById[item.mediaId] ?: return
+        val metadata = item.mediaMetadata.buildUpon()
+            .setTitle(song.title)
+            .setArtist(if (lyricLine.isBlank()) song.artist else lyricLine)
+            .setSubtitle(lyricLine.ifBlank { song.artist })
+            .setAlbumTitle(song.album)
+            .build()
+        val position = player.currentPosition
+        val playWhenReady = player.playWhenReady
+        player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(metadata).build())
+        player.seekTo(index, position)
+        player.playWhenReady = playWhenReady
     }
 }
 
