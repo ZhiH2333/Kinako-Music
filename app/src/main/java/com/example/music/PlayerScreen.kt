@@ -11,8 +11,10 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
@@ -150,6 +152,20 @@ fun PlayerScreen(
         targetValue = if (state.isPlaying) 1f else 0.92f,
         label = "artScale",
     )
+    val lyricsMode = visualMode == PlayerVisualMode.Lyrics
+    var lyricsChromeVisible by remember { mutableStateOf(true) }
+    var chromeEpoch by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(lyricsMode, chromeEpoch) {
+        if (lyricsMode) {
+            lyricsChromeVisible = true
+            delay(LyricsPresentation.ChromeHideDelayMs)
+            lyricsChromeVisible = false
+        } else {
+            delay(LyricsPresentation.ChromeShowDelayMs)
+            lyricsChromeVisible = true
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         FluidGradientBackground(
@@ -164,7 +180,7 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 10.dp),
+                .padding(horizontal = if (lyricsMode) LyricsPresentation.LeadingInsetDp.dp else 24.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
@@ -296,6 +312,10 @@ fun PlayerScreen(
                                     onSeek((line.timeMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f))
                                 }
                             },
+                            onRevealChrome = {
+                                lyricsChromeVisible = true
+                                chromeEpoch += 1
+                            },
                         )
                     }
                 }
@@ -329,120 +349,140 @@ fun PlayerScreen(
                 }
             }
 
-            WavyPlayerSlider(
-                value = state.progress,
-                onValueChange = onSeek,
-                isPlaying = state.isPlaying,
-                activeColor = Color.White.copy(alpha = 0.94f),
-                trackColor = Color.White.copy(alpha = 0.24f),
-                thumbColor = Color.White,
-                modifier = Modifier.semantics { contentDescription = "播放进度" },
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            AnimatedVisibility(
+                visible = !lyricsMode || lyricsChromeVisible,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
             ) {
-                Text(
-                    text = formatTime(currentSeconds),
-                    style = styles.footnote,
-                    color = Color.White.copy(alpha = 0.78f),
-                )
-                Text(
-                    text = enrichment.album ?: song.album,
-                    style = styles.footnote,
-                    color = Color.White.copy(alpha = 0.7f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp),
-                )
-                Text(
-                    text = formatTime(song.durationSeconds),
-                    style = styles.footnote,
-                    color = Color.White.copy(alpha = 0.78f),
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 16.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TransportButton(icon = "skip-back", label = "上一首", onClick = onPrevious)
-                Box(
-                    modifier = Modifier
-                        .size(width = 96.dp, height = 64.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.92f))
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = if (state.isPlaying) "暂停" else "播放歌曲"
-                        }
-                        .clickable(onClick = onToggle),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    MochiLucideIcon(
-                        name = if (state.isPlaying) "pause" else "play",
-                        size = 28.dp,
-                        tint = Color(0xFF1C1720),
-                        style = MochiIconStyle.Filled,
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    WavyPlayerSlider(
+                        value = state.progress,
+                        onValueChange = onSeek,
+                        isPlaying = state.isPlaying,
+                        activeColor = Color.White.copy(alpha = 0.94f),
+                        trackColor = Color.White.copy(alpha = 0.24f),
+                        thumbColor = Color.White,
+                        modifier = Modifier.semantics { contentDescription = "播放进度" },
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = formatTime(currentSeconds),
+                            style = styles.footnote,
+                            color = Color.White.copy(alpha = 0.78f),
+                        )
+                        Text(
+                            text = enrichment.album ?: song.album,
+                            style = styles.footnote,
+                            color = Color.White.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 12.dp),
+                        )
+                        Text(
+                            text = formatTime(song.durationSeconds),
+                            style = styles.footnote,
+                            color = Color.White.copy(alpha = 0.78f),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 16.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TransportButton(icon = "skip-back", label = "上一首", onClick = onPrevious)
+                        Box(
+                            modifier = Modifier
+                                .size(width = 96.dp, height = 64.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.92f))
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = if (state.isPlaying) "暂停" else "播放歌曲"
+                                }
+                                .clickable(onClick = onToggle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            MochiLucideIcon(
+                                name = if (state.isPlaying) "pause" else "play",
+                                size = 28.dp,
+                                tint = Color(0xFF1C1720),
+                                style = MochiIconStyle.Filled,
+                            )
+                        }
+                        TransportButton(icon = "skip-forward", label = "下一首", onClick = onNext)
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val lyricsActive = visualMode == PlayerVisualMode.Lyrics
+                        MochiIconButton(
+                            onClick = {
+                                onVisualModeChange(if (lyricsActive) PlayerVisualMode.Cover else PlayerVisualMode.Lyrics)
+                            },
+                            size = 44.dp,
+                            colors = MochiButtonDefaults.colors(MochiButtonStyle.Text).copy(
+                                container = if (lyricsActive) Color.White.copy(alpha = 0.22f) else Color.Transparent,
+                                content = if (lyricsActive) Color.White else Color.White.copy(alpha = 0.72f),
+                            ),
+                        ) {
+                            MochiLucideIcon("message-square-quote", size = 20.dp, contentDescription = "切换歌词视图")
+                        }
+
+                        val repeatIcon = when (state.repeatMode) {
+                            RepeatMode.All -> "repeat"
+                            RepeatMode.One -> "repeat-1"
+                            RepeatMode.Shuffle -> "shuffle"
+                        }
+                        MochiIconButton(
+                            onClick = onCycleRepeat,
+                            size = 44.dp,
+                            colors = MochiButtonDefaults.colors(MochiButtonStyle.Text).copy(
+                                container = if (state.repeatMode != RepeatMode.All) Color.White.copy(alpha = 0.20f) else Color.Transparent,
+                                content = Color.White.copy(alpha = if (state.repeatMode != RepeatMode.All) 1f else 0.72f),
+                            ),
+                        ) {
+                            MochiLucideIcon(repeatIcon, size = 20.dp, contentDescription = state.repeatMode.label)
+                        }
+
+                        MochiIconButton(
+                            onClick = { queueSheet.show() },
+                            size = 44.dp,
+                            colors = MochiButtonDefaults.colors(MochiButtonStyle.Text).copy(
+                                container = Color.Transparent,
+                                content = Color.White.copy(alpha = 0.72f),
+                            ),
+                        ) {
+                            MochiLucideIcon("list-music", size = 20.dp, contentDescription = "播放队列")
+                        }
+                    }
                 }
-                TransportButton(icon = "skip-forward", label = "下一首", onClick = onNext)
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val lyricsActive = visualMode == PlayerVisualMode.Lyrics
-                MochiIconButton(
-                    onClick = {
-                        onVisualModeChange(if (lyricsActive) PlayerVisualMode.Cover else PlayerVisualMode.Lyrics)
-                    },
-                    size = 44.dp,
-                    colors = MochiButtonDefaults.colors(MochiButtonStyle.Text).copy(
-                        container = if (lyricsActive) Color.White.copy(alpha = 0.22f) else Color.Transparent,
-                        content = if (lyricsActive) Color.White else Color.White.copy(alpha = 0.72f),
-                    ),
-                ) {
-                    MochiLucideIcon("message-square-quote", size = 20.dp, contentDescription = "切换歌词视图")
-                }
-
-                val repeatIcon = when (state.repeatMode) {
-                    RepeatMode.All -> "repeat"
-                    RepeatMode.One -> "repeat-1"
-                    RepeatMode.Shuffle -> "shuffle"
-                }
-                MochiIconButton(
-                    onClick = onCycleRepeat,
-                    size = 44.dp,
-                    colors = MochiButtonDefaults.colors(MochiButtonStyle.Text).copy(
-                        container = if (state.repeatMode != RepeatMode.All) Color.White.copy(alpha = 0.20f) else Color.Transparent,
-                        content = Color.White.copy(alpha = if (state.repeatMode != RepeatMode.All) 1f else 0.72f),
-                    ),
-                ) {
-                    MochiLucideIcon(repeatIcon, size = 20.dp, contentDescription = state.repeatMode.label)
-                }
-
-                MochiIconButton(
-                    onClick = { queueSheet.show() },
-                    size = 44.dp,
-                    colors = MochiButtonDefaults.colors(MochiButtonStyle.Text).copy(
-                        container = Color.Transparent,
-                        content = Color.White.copy(alpha = 0.72f),
-                    ),
-                ) {
-                    MochiLucideIcon("list-music", size = 20.dp, contentDescription = "播放队列")
-                }
+            if (lyricsMode && !lyricsChromeVisible) {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .clickable {
+                            lyricsChromeVisible = true
+                            chromeEpoch += 1
+                        },
+                )
             }
         }
 
@@ -540,7 +580,6 @@ private fun Modifier.graphicsLayerScale(scale: Float): Modifier =
         scaleY = scale
     }
 
-private const val LyricFocusSpringStiffness = 157.91f
 private const val LyricCascadeSpringStiffness = 171.27f
 
 @Composable
@@ -561,7 +600,10 @@ private fun animateLyricValue(
         val spec = when {
             manualMode -> tween<Float>(180, easing = LinearOutSlowInEasing)
             rapid -> tween<Float>(140, easing = LinearOutSlowInEasing)
-            else -> spring(dampingRatio = 0.82f, stiffness = LyricFocusSpringStiffness)
+            else -> spring(
+                dampingRatio = LyricsPresentation.FocusSpringDamping,
+                stiffness = LyricsPresentation.FocusSpringStiffness,
+            )
         }
         anim.animateTo(target, spec)
     }
@@ -640,16 +682,11 @@ private fun LyricLineRow(
             }
             .then(if (canBlur) Modifier.blur(blurRadius.dp) else Modifier)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(vertical = 1.dp),
         horizontalAlignment = Alignment.Start,
     ) {
         Column(
-            modifier = Modifier
-                .widthIn(max = contentWidth.dp)
-                .padding(
-                    horizontal = LyricsPresentation.PillHorizontalInsetDp.dp,
-                    vertical = LyricsPresentation.PillVerticalInsetDp.dp,
-                ),
+            modifier = Modifier.widthIn(max = contentWidth.dp),
             verticalArrangement = Arrangement.spacedBy(lineGap.dp),
             horizontalAlignment = Alignment.Start,
         ) {
@@ -666,7 +703,7 @@ private fun LyricLineRow(
                 style = TextStyle(
                     fontSize = fontSize.sp,
                     fontWeight = FontWeight.Bold,
-                    lineHeight = (fontSize * 1.16f).sp,
+                    lineHeight = (fontSize * 1.22f).sp,
                     textAlign = TextAlign.Start,
                 ),
                 color = Color.White.copy(alpha = opacity),
@@ -784,6 +821,7 @@ private fun LyricsStage(
     isPlaying: Boolean,
     onRetry: () -> Unit,
     onSeekToLine: (LyricLine) -> Unit,
+    onRevealChrome: () -> Unit,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -896,7 +934,7 @@ private fun LyricsStage(
                 verticalArrangement = Arrangement.spacedBy(rowGap.dp),
             ) {
                 item(key = "lyric-top-spacer") {
-                    Spacer(Modifier.height((focusTopDp - LyricsPresentation.PillVerticalInsetDp.dp).coerceAtLeast(0.dp)))
+                    Spacer(Modifier.height(focusTopDp.coerceAtLeast(0.dp)))
                 }
                 itemsIndexed(lines, key = { i, item -> "${item.timeMs}-$i" }) { index, line ->
                     LyricLineRow(
@@ -926,7 +964,12 @@ private fun LyricsStage(
                     )
                 }
                 item(key = "lyric-bottom-spacer") {
-                    Spacer(Modifier.height((maxHeight - focusTopDp).coerceAtLeast(0.dp)))
+                    Spacer(
+                        Modifier
+                            .fillMaxWidth()
+                            .height((maxHeight - focusTopDp).coerceAtLeast(0.dp))
+                            .clickable(onClick = onRevealChrome),
+                    )
                 }
             }
         }
