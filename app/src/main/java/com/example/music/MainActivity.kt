@@ -3,17 +3,9 @@ package com.example.music
 import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,13 +13,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,36 +36,47 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiIconButton
-import ui.feice.mochi.basic.MochiTabBar
+import ui.feice.mochi.basic.MochiTabBarDefaults
 import ui.feice.mochi.basic.MochiTabItem
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.basic.rememberMochiToastState
+import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
 import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.navigation.LocalMochiBottomBarInset
+import ui.feice.mochi.navigation.MochiNavHost
+import ui.feice.mochi.navigation.MochiPageTransition
+import ui.feice.mochi.navigation.MochiTabScaffold
+import ui.feice.mochi.navigation.mochiNavSource
+import ui.feice.mochi.navigation.rememberMochiNavigator
+import ui.feice.mochi.navigation.rememberMochiTabScaffoldState
+import ui.feice.mochi.shape.MochiCapsule
+import ui.feice.mochi.theme.MochiMaterials
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.animateMochiColorScheme
 import ui.feice.mochi.theme.darkColorScheme
+import ui.feice.mochi.theme.mochiGlassMaterials
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
+
+private const val RouteHome = "home"
+private const val RoutePlayer = "player"
+private const val RouteSettings = "settings"
+private const val SourceNowPlaying = "now-playing"
+private const val SourceSettings = "settings"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,27 +91,27 @@ class MainActivity : ComponentActivity() {
 
 private val RootTabs = persistentListOf(
     MochiTabItem(
-        label = "音乐库",
+        label = "音乐",
+        selectedIcon = { tint -> MochiLucideIcon("house", tint = tint, style = MochiIconStyle.Filled) },
+    ) { tint -> MochiLucideIcon("house", tint = tint) },
+    MochiTabItem(
+        label = "曲库",
         selectedIcon = { tint -> MochiLucideIcon("list-music", tint = tint, style = MochiIconStyle.Filled) },
     ) { tint -> MochiLucideIcon("list-music", tint = tint) },
     MochiTabItem(
         label = "专辑",
         selectedIcon = { tint -> MochiLucideIcon("disc-album", tint = tint, style = MochiIconStyle.Filled) },
     ) { tint -> MochiLucideIcon("disc-album", tint = tint) },
-    MochiTabItem(
-        label = "设置",
-        selectedIcon = { tint -> MochiLucideIcon("settings", tint = tint, style = MochiIconStyle.Filled) },
-    ) { tint -> MochiLucideIcon("settings", tint = tint) },
 )
 
 @Composable
 private fun MusicApp() {
     val context = LocalContext.current
+    val listenStore = remember { ListenStore(context) }
     var settings by rememberSaveable { mutableStateOf(AppSettings()) }
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var visualMode by rememberSaveable { mutableStateOf(settings.defaultVisualMode) }
     var player by rememberSaveable { mutableStateOf(PlayerState()) }
+    var records by remember { mutableStateOf(listenStore.loadRecords()) }
 
     var queue by remember { mutableStateOf<List<Song>>(emptyList()) }
     var scanning by remember { mutableStateOf(false) }
@@ -117,15 +123,23 @@ private fun MusicApp() {
 
     var albumSearchQuery by rememberSaveable { mutableStateOf("") }
     var fetchingAll by remember { mutableStateOf(false) }
-
     var detailAlbum by remember { mutableStateOf<Album?>(null) }
     val albumSheetState = rememberMochiSheetState()
     val toast = rememberMochiToastState()
     val scope = rememberCoroutineScope()
     val playback = remember { PlaybackController(context) }
+    val nav = rememberMochiNavigator(RouteHome)
+    val tabState = rememberMochiTabScaffoldState()
 
     DisposableEffect(playback) {
         onDispose { playback.release() }
+    }
+
+    LaunchedEffect(Unit) {
+        val favorites = listenStore.loadFavorites()
+        if (favorites.isNotEmpty()) {
+            player = player.copy(favorites = favorites)
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -222,11 +236,9 @@ private fun MusicApp() {
 
         if (settings.autoFetchLyrics && (force || merged.lyricsSource == LyricsSource.None)) {
             enrichments[song.id] = merged.copy(lyricsSource = LyricsSource.Searching)
-            val (lines, source) = MetadataRepository.fetchLyrics(song, forceRefresh = force)
-            merged = merged.copy(
-                lyrics = lines,
-                lyricsSource = source,
-            )
+            val local = LocalLibrary.readLocalLyrics(song)
+            val (lines, source) = MetadataRepository.fetchLyrics(song, forceRefresh = force, localLyrics = local)
+            merged = merged.copy(lyrics = lines, lyricsSource = source)
             enrichments[song.id] = merged
         }
     }
@@ -237,7 +249,7 @@ private fun MusicApp() {
             fetchingAll = true
             queue.forEach { song -> enrichSong(song, force = true) }
             fetchingAll = false
-            toast.show("已完成曲库封面与同步歌词刷新")
+            toast.show("已完成曲库封面与歌词刷新")
         }
     }
 
@@ -248,6 +260,25 @@ private fun MusicApp() {
         } else {
             permissionLauncher.launch(LocalLibrary.audioPermission())
         }
+    }
+
+    fun openPlayer() {
+        if (queue.isEmpty() || nav.current == RoutePlayer) return
+        nav.push(RoutePlayer, MochiPageTransition.MochiCardLift, from = SourceNowPlaying)
+    }
+
+    fun checkpointListen(song: Song, furthestMs: Long, durationMs: Long, sessionStarted: Boolean) {
+        if (song.id == placeholderSong.id) return
+        val updated = ListenStats.applyCheckpoint(
+            previous = records[song.id],
+            songId = song.id,
+            furthestMs = furthestMs,
+            durationMs = durationMs,
+            now = System.currentTimeMillis(),
+            sessionStarted = sessionStarted,
+        )
+        records = records + (song.id to updated)
+        listenStore.saveRecords(records)
     }
 
     LaunchedEffect(currentSong.id, currentSong.mediaUri, queue.size) {
@@ -264,24 +295,51 @@ private fun MusicApp() {
     }
 
     LaunchedEffect(player.isPlaying, currentSong.id, queue.size, player.repeatMode) {
-        if (!player.isPlaying || queue.isEmpty()) return@LaunchedEffect
-        while (player.isPlaying) {
-            delay(200L)
-            if (playback.hasEnded) {
-                if (player.repeatMode == RepeatMode.One) {
-                    playback.seekTo(0f)
-                    playback.play()
-                    player = player.copy(progress = 0f)
+        if (queue.isEmpty() || currentSong.id == placeholderSong.id) return@LaunchedEffect
+        val song = currentSong
+        val durationNow = {
+            playback.durationMs.takeIf { it > 0L } ?: (song.durationSeconds * 1000L)
+        }
+        if (!player.isPlaying) {
+            checkpointListen(song, playback.positionMs, durationNow(), sessionStarted = false)
+            return@LaunchedEffect
+        }
+        var sessionStarted = true
+        var sinceCheckpoint = 0
+        try {
+            while (player.isPlaying && player.currentSong(queue).id == song.id) {
+                delay(1_000L)
+                sinceCheckpoint += 1
+                val duration = durationNow()
+                val position = playback.positionMs
+                if (playback.hasEnded) {
+                    checkpointListen(song, duration, duration, sessionStarted)
+                    if (player.repeatMode == RepeatMode.One) {
+                        playback.seekTo(0f)
+                        playback.play()
+                        player = player.copy(progress = 0f)
+                        sessionStarted = true
+                    } else {
+                        player = player.advanceOnTrackEnd(queue.size)
+                    }
                 } else {
-                    player = player.advanceOnTrackEnd(queue.size)
-                }
-            } else {
-                val duration = playback.durationMs
-                if (duration > 0L) {
-                    player = player.seek(playback.positionMs.toFloat() / duration.toFloat())
+                    if (duration > 0L) {
+                        player = player.seek(position.toFloat() / duration.toFloat())
+                    }
+                    if (sinceCheckpoint >= 10) {
+                        checkpointListen(song, position, duration, sessionStarted)
+                        sessionStarted = false
+                        sinceCheckpoint = 0
+                    }
                 }
             }
+        } finally {
+            checkpointListen(song, playback.positionMs, durationNow(), sessionStarted)
         }
+    }
+
+    LaunchedEffect(player.favorites) {
+        listenStore.saveFavorites(player.favorites)
     }
 
     LaunchedEffect(currentSong.id, settings.autoFetchMetadata, settings.autoFetchLyrics) {
@@ -297,162 +355,162 @@ private fun MusicApp() {
         }
     }
 
-    MochiTheme(colors = colorScheme) {
-        val density = LocalDensity.current
-        var bottomBarPx by remember { mutableIntStateOf(with(density) { 148.dp.roundToPx() }) }
-        val bottomInset = with(density) { bottomBarPx.toDp() }
+    val materials = if (settings.glassMaterials) mochiGlassMaterials() else MochiMaterials()
 
-        BackHandler(enabled = playerExpanded) {
-            playerExpanded = false
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MochiTheme.colorScheme.background),
-        ) {
-            CompositionLocalProvider(LocalMochiBottomBarInset provides bottomInset) {
-                when (selectedTab) {
-                    0 -> LibraryScreen(
-                        queue = queue,
-                        player = player,
-                        enrichments = enrichments,
-                        bitmaps = bitmaps,
-                        fetchingAll = fetchingAll,
-                        scanning = scanning,
-                        permissionGranted = permissionGranted,
-                        onSelectSong = { idx ->
-                            player = player.select(idx, queue.size).copy(isPlaying = true)
-                        },
-                        onOpenLyricsNow = {
-                            if (queue.isEmpty()) return@LibraryScreen
-                            visualMode = PlayerVisualMode.Lyrics
-                            if (!player.isPlaying) player = player.togglePlayback()
-                            playerExpanded = true
-                        },
-                        onOpenAlbum = { album ->
-                            detailAlbum = album
-                            albumSheetState.show()
-                        },
-                        onRefreshAllMetadata = ::refreshAllMetadata,
-                        onRequestPermission = ::requestLibraryAccess,
-                        onRescan = { scanNonce += 1 },
-                    )
-
-                    1 -> AlbumsScreen(
-                        queue = queue,
-                        enrichments = enrichments,
-                        bitmaps = bitmaps,
-                        searchQuery = albumSearchQuery,
-                        onQueryChange = { albumSearchQuery = it },
-                        onOpenAlbum = { album ->
-                            detailAlbum = album
-                            albumSheetState.show()
-                        },
-                    )
-
-                    else -> SettingsScreen(
-                        settings = settings,
-                        enrichedCount = enrichments.values.count { it.metadataFetched },
-                        totalCount = queue.size,
-                        fetchingAll = fetchingAll,
-                        scanning = scanning,
-                        onSettingsChange = { updated ->
-                            if (updated.defaultVisualMode != settings.defaultVisualMode) {
-                                visualMode = updated.defaultVisualMode
-                            }
-                            settings = updated
-                        },
-                        onRefreshAllMetadata = ::refreshAllMetadata,
-                        onRescanLibrary = ::requestLibraryAccess,
-                    )
-                }
-            }
-
-            MochiTabBar(
-                selectedIndex = selectedTab,
-                onSelect = { selectedTab = it },
-                items = RootTabs,
+    MochiTheme(colors = colorScheme, materials = materials) {
+        ProvideMochiOverscroll {
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .onSizeChanged { bottomBarPx = it.height }
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                accessory = {
-                    if (queue.isNotEmpty()) {
-                        MiniPlayerAccessory(
-                            song = currentSong,
+                    .fillMaxSize()
+                    .background(MochiTheme.colorScheme.background),
+            ) {
+                MochiNavHost(nav) { route ->
+                    when (route) {
+                        RouteSettings -> SettingsScreen(
+                            settings = settings,
+                            enrichedCount = enrichments.values.count { it.metadataFetched },
+                            totalCount = queue.size,
+                            fetchingAll = fetchingAll,
+                            scanning = scanning,
+                            onSettingsChange = { updated ->
+                                if (updated.defaultVisualMode != settings.defaultVisualMode) {
+                                    visualMode = updated.defaultVisualMode
+                                }
+                                settings = updated
+                            },
+                            onRefreshAllMetadata = ::refreshAllMetadata,
+                            onRescanLibrary = ::requestLibraryAccess,
+                            onBack = { nav.pop() },
+                        )
+
+                        RoutePlayer -> PlayerScreen(
+                            state = player,
+                            queue = queue,
+                            enrichment = currentEnrichment,
                             bitmap = bitmaps[currentSong.id],
                             accentColor = currentAccent,
-                            isPlaying = player.isPlaying,
-                            onExpand = { playerExpanded = true },
+                            visualMode = visualMode,
+                            onVisualModeChange = { visualMode = it },
+                            onCollapse = { nav.pop() },
+                            onPrevious = { player = player.previous(queue.size) },
                             onToggle = { player = player.togglePlayback() },
                             onNext = { player = player.next(queue.size) },
+                            onSeek = { value ->
+                                player = player.seek(value)
+                                playback.seekTo(value)
+                            },
+                            onToggleFavorite = { player = player.toggleFavorite(currentSong.id) },
+                            onCycleRepeat = {
+                                player = player.cycleRepeatMode()
+                                toast.show(player.repeatMode.label)
+                            },
+                            onSelectFromQueue = { idx ->
+                                player = player.select(idx, queue.size).copy(isPlaying = true)
+                            },
+                            onRefetchMetadata = {
+                                scope.launch {
+                                    enrichSong(currentSong, force = true)
+                                    toast.show("已重新搜寻歌词")
+                                }
+                            },
+                            bitmaps = bitmaps,
                         )
-                    }
-                },
-            )
 
-            AnimatedVisibility(
-                visible = playerExpanded && queue.isNotEmpty(),
-                enter = slideInVertically(
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
-                    initialOffsetY = { it / 2 },
-                ) + fadeIn(),
-                exit = slideOutVertically(
-                    animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium),
-                    targetOffsetY = { it / 2 },
-                ) + fadeOut(),
-            ) {
-                PlayerScreen(
-                    state = player,
-                    queue = queue,
-                    enrichment = currentEnrichment,
-                    bitmap = bitmaps[currentSong.id],
-                    accentColor = currentAccent,
-                    visualMode = visualMode,
-                    onVisualModeChange = { visualMode = it },
-                    onCollapse = { playerExpanded = false },
-                    onPrevious = { player = player.previous(queue.size) },
-                    onToggle = { player = player.togglePlayback() },
-                    onNext = { player = player.next(queue.size) },
-                    onSeek = { value ->
-                        player = player.seek(value)
-                        playback.seekTo(value)
-                    },
-                    onToggleFavorite = { player = player.toggleFavorite(currentSong.id) },
-                    onCycleRepeat = {
-                        player = player.cycleRepeatMode()
-                        toast.show(player.repeatMode.label)
-                    },
-                    onSelectFromQueue = { idx ->
-                        player = player.select(idx, queue.size).copy(isPlaying = true)
-                    },
-                    onRefetchMetadata = {
-                        scope.launch {
-                            enrichSong(currentSong, force = true)
-                            toast.show("已更新 LRCLIB 歌词与封面")
+                        else -> Box(Modifier.fillMaxSize()) {
+                            MochiTabScaffold(
+                                items = RootTabs,
+                                state = tabState,
+                                adaptiveNavigation = false,
+                                collapseOnScroll = false,
+                                behavior = MochiTabBarDefaults.iconOnlyBehavior(selectedLabelOnly = true),
+                            ) { index ->
+                                when (index) {
+                                    0 -> MusicHomeScreen(
+                                        queue = queue,
+                                        records = records.values,
+                                        bitmaps = bitmaps,
+                                        scanning = scanning,
+                                        permissionGranted = permissionGranted,
+                                        onPlaySong = { song ->
+                                            val idx = queue.indexOfFirst { it.id == song.id }
+                                            if (idx >= 0) {
+                                                player = player.select(idx, queue.size).copy(isPlaying = true)
+                                                openPlayer()
+                                            }
+                                        },
+                                        onOpenAlbum = { album ->
+                                            detailAlbum = album
+                                            albumSheetState.show()
+                                        },
+                                        onOpenSettings = {
+                                            nav.push(RouteSettings, MochiPageTransition.MochiCardLift, from = SourceSettings)
+                                        },
+                                        onRequestPermission = ::requestLibraryAccess,
+                                        onRescan = { scanNonce += 1 },
+                                    )
+
+                                    1 -> LibraryScreen(
+                                        queue = queue,
+                                        player = player,
+                                        enrichments = enrichments,
+                                        bitmaps = bitmaps,
+                                        scanning = scanning,
+                                        permissionGranted = permissionGranted,
+                                        onSelectSong = { idx ->
+                                            player = player.select(idx, queue.size).copy(isPlaying = true)
+                                        },
+                                        onRequestPermission = ::requestLibraryAccess,
+                                        onRescan = { scanNonce += 1 },
+                                    )
+
+                                    else -> AlbumsScreen(
+                                        queue = queue,
+                                        enrichments = enrichments,
+                                        bitmaps = bitmaps,
+                                        searchQuery = albumSearchQuery,
+                                        onQueryChange = { albumSearchQuery = it },
+                                        onOpenAlbum = { album ->
+                                            detailAlbum = album
+                                            albumSheetState.show()
+                                        },
+                                    )
+                                }
+                            }
+
+                            if (queue.isNotEmpty()) {
+                                MiniPlayerAccessory(
+                                    song = currentSong,
+                                    bitmap = bitmaps[currentSong.id],
+                                    accentColor = currentAccent,
+                                    isPlaying = player.isPlaying,
+                                    onExpand = ::openPlayer,
+                                    onToggle = { player = player.togglePlayback() },
+                                    onNext = { player = player.next(queue.size) },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .windowInsetsPadding(WindowInsets.navigationBars)
+                                        .padding(start = 20.dp, end = 20.dp, bottom = 76.dp),
+                                )
+                            }
                         }
-                    },
-                    bitmaps = bitmaps,
-                )
-            }
-
-            AlbumDetailSheet(
-                state = albumSheetState,
-                album = detailAlbum,
-                bitmaps = bitmaps,
-                onPlayTrack = { selected, albumTracks ->
-                    val existingIdx = queue.indexOfFirst { it.id == selected.id }
-                    if (existingIdx >= 0) {
-                        player = player.select(existingIdx, queue.size).copy(isPlaying = true)
-                    } else if (albumTracks.isNotEmpty()) {
-                        player = player.select(0, queue.size).copy(isPlaying = true)
                     }
-                    playerExpanded = true
-                },
-            )
+                }
 
-            MochiToastHost(toast)
+                AlbumDetailSheet(
+                    state = albumSheetState,
+                    album = detailAlbum,
+                    bitmaps = bitmaps,
+                    onPlayTrack = { selected, _ ->
+                        val existingIdx = queue.indexOfFirst { it.id == selected.id }
+                        if (existingIdx >= 0) {
+                            player = player.select(existingIdx, queue.size).copy(isPlaying = true)
+                        }
+                        openPlayer()
+                    },
+                )
+
+                MochiToastHost(toast)
+            }
         }
     }
 }
@@ -466,46 +524,42 @@ private fun MiniPlayerAccessory(
     onExpand: () -> Unit,
     onToggle: () -> Unit,
     onNext: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = MochiTheme.colorScheme
     val styles = MochiTheme.textStyles
-
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .height(48.dp)
+            .background(colors.surfaceContainerHigh, MochiCapsule)
+            .mochiNavSource(SourceNowPlaying, cornerRadius = 24.dp, color = colors.surfaceContainerHigh)
             .semantics {
                 role = Role.Button
                 contentDescription = "打开播放页"
             }
             .clickable(onClick = onExpand)
-            .padding(horizontal = 10.dp),
+            .padding(start = 8.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AlbumArtwork(
             bitmap = bitmap,
             seedColor = accentColor,
-            cornerRadius = 10.dp,
+            cornerRadius = 16.dp,
             iconSize = 16.dp,
-            modifier = Modifier.size(34.dp),
+            modifier = Modifier.size(32.dp),
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = song.title,
-                style = styles.titleSmall.copy(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.2).sp,
-                ),
+                style = styles.labelLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = song.artist,
-                style = styles.labelSmall.copy(
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Normal,
-                ),
+                style = styles.labelSmall,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -517,7 +571,7 @@ private fun MiniPlayerAccessory(
         ) {
             MochiIconButton(
                 onClick = onToggle,
-                size = 36.dp,
+                size = 44.dp,
                 colors = MochiButtonDefaults.colors(MochiButtonStyle.Text).copy(
                     container = Color.Transparent,
                     content = colors.onSurface,
@@ -527,12 +581,12 @@ private fun MiniPlayerAccessory(
                     name = if (isPlaying) "pause" else "play",
                     size = 18.dp,
                     style = MochiIconStyle.Filled,
-                    contentDescription = if (isPlaying) "迷你栏暂停" else "迷你栏播放",
+                    contentDescription = if (isPlaying) "暂停" else "播放",
                 )
             }
             MochiIconButton(
                 onClick = onNext,
-                size = 36.dp,
+                size = 44.dp,
                 colors = MochiButtonDefaults.colors(MochiButtonStyle.Text).copy(
                     container = Color.Transparent,
                     content = colors.onSurface,
@@ -542,7 +596,7 @@ private fun MiniPlayerAccessory(
                     name = "skip-forward",
                     size = 18.dp,
                     style = MochiIconStyle.Filled,
-                    contentDescription = "迷你栏下一首",
+                    contentDescription = "下一首",
                 )
             }
         }

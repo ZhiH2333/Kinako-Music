@@ -18,8 +18,12 @@ import org.json.JSONObject
 enum class LyricsSource(val label: String) {
     None("未加载"),
     Searching("搜寻中"),
+    Local("本地歌词"),
     OnlineSynced("LRCLIB 同步歌词"),
     OnlinePlain("LRCLIB 文本歌词"),
+    QqMusic("QQ 音乐"),
+    Netease("网易云"),
+    Missing("未找到歌词"),
     OfflineFallback("纯音乐 / 离线"),
 }
 
@@ -44,17 +48,29 @@ object MetadataRepository {
         }
     }
 
-    suspend fun fetchLyrics(song: Song, forceRefresh: Boolean = false): Pair<List<LyricLine>, LyricsSource> =
+    suspend fun fetchLyrics(
+        song: Song,
+        forceRefresh: Boolean = false,
+        localLyrics: List<LyricLine> = emptyList(),
+    ): Pair<List<LyricLine>, LyricsSource> =
         withContext(Dispatchers.IO) {
+            if (localLyrics.isNotEmpty()) {
+                writeCachedLyrics(song.id, localLyrics, LyricsSource.Local)
+                return@withContext localLyrics to LyricsSource.Local
+            }
             if (!forceRefresh) {
-                readCachedLyrics(song.id)?.let { return@withContext it }
+                readCachedLyrics(song.id)?.let { cached ->
+                    if (cached.second != LyricsSource.OfflineFallback && cached.second != LyricsSource.Missing) {
+                        return@withContext cached
+                    }
+                }
             }
 
             val track = encode(song.title)
             val artist = encode(song.primaryArtist)
             val direct = queryLrcLib(
                 "https://lrclib.net/api/search?track_name=$track&artist_name=$artist",
-                song.durationSeconds,
+                song,
             )
             if (direct != null) {
                 writeCachedLyrics(song.id, direct.first, direct.second)
@@ -63,14 +79,31 @@ object MetadataRepository {
 
             val broad = queryLrcLib(
                 "https://lrclib.net/api/search?q=${encode("${song.title} ${song.primaryArtist}")}",
-                song.durationSeconds,
+                song,
             )
             if (broad != null) {
                 writeCachedLyrics(song.id, broad.first, broad.second)
                 return@withContext broad
             }
 
-            fallbackLyricsFor(song) to LyricsSource.OfflineFallback
+            queryMeting(song, server = "tencent", source = LyricsSource.QqMusic)?.let {
+                writeCachedLyrics(song.id, it.first, it.second)
+                return@withContext it
+            }
+            queryQqFallback(song)?.let {
+                writeCachedLyrics(song.id, it.first, it.second)
+                return@withContext it
+            }
+            queryMeting(song, server = "netease", source = LyricsSource.Netease)?.let {
+                writeCachedLyrics(song.id, it.first, it.second)
+                return@withContext it
+            }
+            queryNeteaseFallback(song)?.let {
+                writeCachedLyrics(song.id, it.first, it.second)
+                return@withContext it
+            }
+
+            emptyList<LyricLine>() to LyricsSource.Missing
         }
 
     suspend fun fetchTrackMetadata(song: Song): SongEnrichment = withContext(Dispatchers.IO) {
@@ -212,30 +245,146 @@ object MetadataRepository {
         return Color(r, g, b, 1f)
     }
 
-    private fun queryLrcLib(url: String, durationSeconds: Int): Pair<List<LyricLine>, LyricsSource>? {
+    private fun queryLrcLib(url: String, song: Song): Pair<List<LyricLine>, LyricsSource>? {
         val body = httpGet(url) ?: return null
         return runCatching {
             val array = JSONArray(body)
             var plainCandidate: List<LyricLine>? = null
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
+                val title = item.optString("trackName")
+                val artist = item.optString("artistName")
+                if (title.isNotBlank() && !titleMatches(song.title, title)) continue
+                if (artist.isNotBlank() && !artistMatches(song.primaryArtist, artist)) continue
+                val duration = item.optDouble("duration", -1.0)
+                if (duration > 0 && song.durationSeconds > 0 && kotlin.math.abs(duration - song.durationSeconds) > 8) continue
                 val synced = item.optString("syncedLyrics")
                 if (synced.isNotBlank() && synced != "null") {
                     val lines = parseLrc(synced)
-                    if (lines.size >= 4) {
+                    if (lines.size >= 2) {
                         return@runCatching lines to LyricsSource.OnlineSynced
                     }
                 }
                 if (plainCandidate == null) {
                     val plain = item.optString("plainLyrics")
                     if (plain.isNotBlank() && plain != "null") {
-                        val lines = parsePlainLyrics(plain, durationSeconds)
-                        if (lines.size >= 4) plainCandidate = lines
+                        val lines = parsePlainLyrics(plain, song.durationSeconds)
+                        if (lines.size >= 2) plainCandidate = lines
                     }
                 }
             }
             plainCandidate?.let { it to LyricsSource.OnlinePlain }
         }.getOrNull()
+    }
+
+    private val metingNodes = listOf(
+        "https://api.i-meto.com/meting/api",
+        "https://api.qijieya.cn/meting/",
+    )
+
+    private fun queryMeting(song: Song, server: String, source: LyricsSource): Pair<List<LyricLine>, LyricsSource>? {
+        val query = encode("${song.title} ${song.primaryArtist}")
+        for (node in metingNodes) {
+            val body = httpGet("$node?server=$server&type=search&id=$query") ?: continue
+            val candidates = parseMetingSearch(body) ?: continue
+            val best = bestMetingCandidate(candidates, song.title, song.primaryArtist) ?: continue
+            val lines = downloadLyricText(best.lrcUrl) ?: continue
+            if (lines.size >= 2) return lines to source
+        }
+        return null
+    }
+
+    private fun queryQqFallback(song: Song): Pair<List<LyricLine>, LyricsSource>? {
+        val body = httpGet(
+            "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=${encode("${song.title} ${song.primaryArtist}")}&format=json",
+            referer = "https://y.qq.com",
+        ) ?: return null
+        val candidates = runCatching {
+            val songs = JSONObject(body).optJSONObject("data")?.optJSONObject("song")?.optJSONArray("itemlist")
+                ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until songs.length()) {
+                    val item = songs.optJSONObject(i) ?: continue
+                    val mid = item.optString("mid")
+                    if (mid.isBlank()) continue
+                    add(MetingCandidate(item.optString("name"), item.optString("singer"), mid))
+                }
+            }
+        }.getOrDefault(emptyList())
+        val best = bestMetingCandidate(candidates, song.title, song.primaryArtist) ?: return null
+        for (node in metingNodes) {
+            val lines = downloadLyricText("$node?server=tencent&type=lrc&id=${best.lrcUrl}") ?: continue
+            if (lines.size >= 2) return lines to LyricsSource.QqMusic
+        }
+        return null
+    }
+
+    private fun queryNeteaseFallback(song: Song): Pair<List<LyricLine>, LyricsSource>? {
+        val body = httpGet(
+            "https://music.163.com/api/cloudsearch/pc?s=${encode("${song.title} ${song.primaryArtist}")}&type=1&limit=8",
+            referer = "https://music.163.com",
+        ) ?: return null
+        val candidates = runCatching {
+            val songs = JSONObject(body).optJSONObject("result")?.optJSONArray("songs") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until songs.length()) {
+                    val item = songs.optJSONObject(i) ?: continue
+                    val artists = item.optJSONArray("ar") ?: item.optJSONArray("artists")
+                    val artist = buildString {
+                        if (artists != null) {
+                            for (j in 0 until artists.length()) {
+                                if (j > 0) append(" ")
+                                append(artists.optJSONObject(j)?.optString("name").orEmpty())
+                            }
+                        }
+                    }
+                    add(MetingCandidate(item.optString("name"), artist, item.optLong("id").toString()))
+                }
+            }
+        }.getOrDefault(emptyList())
+        val best = bestMetingCandidate(candidates, song.title, song.primaryArtist) ?: return null
+        val lyricBody = httpGet(
+            "https://music.163.com/api/song/lyric?id=${best.lrcUrl}&lv=1&kv=1&tv=-1",
+            referer = "https://music.163.com",
+        ) ?: return null
+        return runCatching {
+            val obj = JSONObject(lyricBody)
+            val raw = obj.optJSONObject("lrc")?.optString("lyric").orEmpty()
+            val translated = parseLrc(obj.optJSONObject("tlyric")?.optString("lyric").orEmpty())
+                .associate { it.timeMs to it.text }
+            val lines = parseLrc(raw).map { line ->
+                line.copy(translation = line.translation ?: translated[line.timeMs])
+            }
+            if (lines.size >= 2) lines to LyricsSource.Netease else null
+        }.getOrNull()
+    }
+
+    private fun parseMetingSearch(body: String): List<MetingCandidate>? {
+        val trimmed = body.trim()
+        if (!trimmed.startsWith("[")) return null
+        return runCatching {
+            val array = JSONArray(trimmed)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val title = item.optString("title").ifBlank { item.optString("name") }
+                    val artist = item.optString("author").ifBlank { item.optString("artist") }
+                    val lrc = item.optString("lrc")
+                    if (title.isBlank() || lrc.isBlank()) continue
+                    add(MetingCandidate(title, artist, lrc))
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun downloadLyricText(url: String): List<LyricLine>? {
+        val body = httpGet(url) ?: return null
+        val text = body.trim()
+        if (text.isEmpty() || text.startsWith("<") || text.startsWith("{")) return null
+        val synced = parseLrc(text)
+        if (synced.size >= 2) return synced
+        val plain = parsePlainLyrics(text, 180)
+        return plain.takeIf { it.size >= 2 }
     }
 
     private fun coverCacheFile(url: String): File? {
@@ -295,11 +444,13 @@ object MetadataRepository {
         }
     }
 
-    private fun httpGet(url: String): String? = runCatching {
+    private fun httpGet(url: String, referer: String? = null): String? = runCatching {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 6_000
             readTimeout = 8_000
-            setRequestProperty("User-Agent", "LocalMusic/0.4 (Android)")
+            setRequestProperty("User-Agent", "LocalMusic/0.5 (Android)")
+            setRequestProperty("Accept", "*/*")
+            if (referer != null) setRequestProperty("Referer", referer)
         }
         try {
             if (conn.responseCode !in 200..299) return@runCatching null
