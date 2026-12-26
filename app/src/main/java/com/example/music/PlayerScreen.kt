@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -199,12 +200,30 @@ fun PlayerScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        FluidGradientBackground(
-            primaryAccent = accentColor,
-            secondaryAccent = MochiTheme.colorScheme.tertiary,
-            isPlaying = state.isPlaying,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (bitmap != null) {
+            androidx.compose.foundation.Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (Build.VERSION.SDK_INT >= 31) Modifier.blur(48.dp) else Modifier,
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (Build.VERSION.SDK_INT >= 31) 0.42f else 0.58f)),
+            )
+        } else {
+            FluidGradientBackground(
+                primaryAccent = accentColor,
+                secondaryAccent = MochiTheme.colorScheme.tertiary,
+                isPlaying = state.isPlaying,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -332,7 +351,7 @@ fun PlayerScreen(
                                 cornerRadius = 26.dp,
                                 iconSize = 84.dp,
                                 modifier = Modifier
-                                    .fillMaxWidth(0.88f)
+                                    .fillMaxWidth(0.92f)
                                     .aspectRatio(1f)
                                     .graphicsLayerScale(artScale),
                             )
