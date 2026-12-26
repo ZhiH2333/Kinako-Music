@@ -1016,12 +1016,11 @@ private fun LyricsStage(
                         translationSize = translationSize,
                         contentWidth = contentWidth,
                         cascadeOffset = cascade.value,
-                        karaokeFill = lyricLineProgress(
-                            lines,
-                            activeIndex,
-                            currentMs,
-                            (lines.lastOrNull()?.timeMs ?: currentMs) + 4_000L,
-                        ),
+                        karaokeFill = lines.getOrNull(activeIndex)?.let { line ->
+                            val next = lines.getOrNull(activeIndex + 1)?.timeMs
+                                ?: ((lines.lastOrNull()?.timeMs ?: currentMs) + 4_000L)
+                            karaokeFill(line, next, currentMs)
+                        } ?: 0f,
                         onClick = {
                             onSeekToLine(line)
                             scope.launch {

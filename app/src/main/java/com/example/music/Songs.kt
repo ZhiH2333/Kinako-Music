@@ -12,7 +12,15 @@ data class LyricLine(
     val text: String,
     val translation: String? = null,
     val words: List<LyricWord> = emptyList(),
-) : Serializable
+) : Serializable {
+    fun shifted(offsetMs: Long): LyricLine {
+        if (offsetMs == 0L) return this
+        return copy(
+            timeMs = (timeMs + offsetMs).coerceAtLeast(0L),
+            words = words.map { it.copy(timeMs = (it.timeMs + offsetMs).coerceAtLeast(0L)) },
+        )
+    }
+}
 
 data class Song(
     val id: String,

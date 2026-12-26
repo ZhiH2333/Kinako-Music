@@ -391,9 +391,7 @@ private fun MusicApp() {
         if (song.id == placeholderSong.id) return
         val existing = enrichments[song.id] ?: SongEnrichment()
         if (!force && lyricsResolved(existing.lyricsSource)) return
-        val local = LocalLibrary.readLocalLyrics(song).map {
-            it.copy(timeMs = (it.timeMs + settings.lyricsOffsetMs).coerceAtLeast(0L))
-        }
+        val local = LocalLibrary.readLocalLyrics(song).map { it.shifted(settings.lyricsOffsetMs) }
         val cached = if (force || localOnly) null else MetadataRepository.cachedLyrics(song.id)
         val ready = preferLocalLyrics(local, cached)
         if (ready != null) {
@@ -411,7 +409,7 @@ private fun MusicApp() {
                 forceRefresh = force,
                 localLyrics = emptyList(),
             )
-            val shifted = lines.map { it.copy(timeMs = (it.timeMs + settings.lyricsOffsetMs).coerceAtLeast(0L)) }
+            val shifted = lines.map { it.shifted(settings.lyricsOffsetMs) }
             val latest = enrichments[song.id] ?: beforeSearch
             enrichments[song.id] = latest.copy(lyrics = shifted, lyricsSource = source)
         } catch (cancelled: CancellationException) {
