@@ -27,11 +27,14 @@ import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiLucideIcon
+import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
 import ui.feice.mochi.effect.elastic.mochiPressDeform
 import ui.feice.mochi.navigation.mochiNavSource
 import ui.feice.mochi.theme.MochiTheme
+
+enum class HomeLibraryShortcut { Playlists, Artists, Albums, Songs, RecentlyAdded }
 
 @Composable
 fun MusicHomeScreen(
@@ -45,12 +48,19 @@ fun MusicHomeScreen(
     onOpenSettings: () -> Unit,
     onRequestPermission: () -> Unit,
     onRescan: () -> Unit,
+    onResumeSong: (Song, Long) -> Unit = { song, _ -> onPlaySong(song) },
+    onShuffleAll: () -> Unit = {},
+    onOpenLibraryShortcut: (HomeLibraryShortcut) -> Unit = {},
+    onOpenRecent: () -> Unit = {},
 ) {
     val colors = MochiTheme.colorScheme
     val styles = MochiTheme.textStyles
     val shelves = remember(queue, records) {
         ListenStats.shelves(records, queue, System.currentTimeMillis())
+            .filterNot { it.title == "继续聆听" }
     }
+    val continueRecord = remember(records) { ListenStats.continueRecord(records) }
+    val continueSong = continueRecord?.let { record -> queue.firstOrNull { it.id == record.songId } }
 
     MochiLargeTitleScaffold(
         title = "音乐",
@@ -85,7 +95,7 @@ fun MusicHomeScreen(
                         style = styles.titleMedium,
                     )
                     Text(
-                        text = "扫描本机歌曲后，这里会按收听记录排出继续聆听和常听。",
+                        text = "扫描本机歌曲后，这里会显示最近添加、收藏和继续播放。",
                         style = styles.footnote,
                         color = colors.onSurfaceVariant,
                     )
@@ -94,107 +104,176 @@ fun MusicHomeScreen(
                     }
                 }
             }
-        } else if (shelves.isEmpty()) {
-            MochiListSection(footer = "播放几首歌曲后，推荐会按收听时长和最近播放出现。") {
-                Text(
-                    text = "先从曲库选一首开始听",
-                    style = styles.body,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
-                )
-            }
         } else {
+            if (continueSong != null && continueRecord != null) {
+                val progress = if (continueRecord.durationMs > 0L) {
+                    continueRecord.furthestMs.toFloat() / continueRecord.durationMs.toFloat()
+                } else {
+                    0f
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .mochiPressDeform()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onResumeSong(continueSong, continueRecord.furthestMs) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    AlbumArtwork(
+                        bitmap = bitmaps[continueSong.id],
+                        seedColor = Color(continueSong.seedColorArgb),
+                        cornerRadius = 18.dp,
+                        iconSize = 40.dp,
+                        modifier = Modifier.size(96.dp),
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("继续播放", style = styles.footnote, color = colors.onSurfaceVariant)
+                        Text(
+                            continueSong.title,
+                            style = styles.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            continueSong.artist,
+                            style = styles.body,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "已听到 ${formatTimeMs(continueRecord.furthestMs)} · ${(progress * 100).toInt()}%",
+                            style = styles.footnote,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MochiButton(onClick = onShuffleAll) { Text("随机播放全部") }
+            }
+
+            MochiListSection(header = "资料库") {
+                MochiListRow(title = "播放列表", chevron = true, onClick = { onOpenLibraryShortcut(HomeLibraryShortcut.Playlists) })
+                MochiListRow(title = "艺人", chevron = true, onClick = { onOpenLibraryShortcut(HomeLibraryShortcut.Artists) })
+                MochiListRow(title = "专辑", chevron = true, onClick = { onOpenLibraryShortcut(HomeLibraryShortcut.Albums) })
+                MochiListRow(title = "歌曲", chevron = true, onClick = { onOpenLibraryShortcut(HomeLibraryShortcut.Songs) })
+                MochiListRow(title = "最近添加", chevron = true, onClick = onOpenRecent)
+            }
+
             shelves.forEach { shelf ->
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
                         text = shelf.title,
                         style = styles.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                     )
                     if (shelf.albums.isNotEmpty()) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp),
-                        ) {
-                            items(shelf.albums, key = { it.id }) { album ->
-                                val cover = album.tracks.firstNotNullOfOrNull { bitmaps[it.id] }
-                                Column(
-                                    modifier = Modifier
-                                        .width(132.dp)
-                                        .mochiPressDeform()
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                        ) { onOpenAlbum(album) },
-                                ) {
-                                    AlbumArtwork(
-                                        bitmap = cover,
-                                        seedColor = Color(album.seedColorArgb),
-                                        cornerRadius = 16.dp,
-                                        iconSize = 36.dp,
-                                        modifier = Modifier.size(132.dp),
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = album.title,
-                                        style = styles.body,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = album.artist,
-                                        style = styles.footnote,
-                                        color = colors.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
+                        AlbumShelf(shelf.albums, bitmaps, onOpenAlbum)
                     } else {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp),
-                        ) {
-                            items(shelf.songs, key = { "${shelf.title}-${it.id}" }) { song ->
-                                Column(
-                                    modifier = Modifier
-                                        .width(132.dp)
-                                        .mochiPressDeform()
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                        ) { onPlaySong(song) },
-                                ) {
-                                    AlbumArtwork(
-                                        bitmap = bitmaps[song.id],
-                                        seedColor = Color(song.seedColorArgb),
-                                        cornerRadius = 16.dp,
-                                        iconSize = 36.dp,
-                                        modifier = Modifier.size(132.dp),
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = song.title,
-                                        style = styles.body,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = song.artist,
-                                        style = styles.footnote,
-                                        color = colors.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
+                        SongShelf(shelf.title, shelf.songs, bitmaps, onPlaySong)
                     }
                 }
             }
         }
         Spacer(Modifier.height(72.dp))
+    }
+}
+
+@Composable
+private fun AlbumShelf(
+    albums: List<Album>,
+    bitmaps: Map<String, Bitmap>,
+    onOpenAlbum: (Album) -> Unit,
+) {
+    val colors = MochiTheme.colorScheme
+    val styles = MochiTheme.textStyles
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 2.dp),
+    ) {
+        items(albums, key = { it.id }) { album ->
+            val cover = album.tracks.firstNotNullOfOrNull { bitmaps[it.id] }
+            Column(
+                modifier = Modifier
+                    .width(156.dp)
+                    .mochiPressDeform()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onOpenAlbum(album) },
+            ) {
+                AlbumArtwork(
+                    bitmap = cover,
+                    seedColor = Color(album.seedColorArgb),
+                    cornerRadius = 18.dp,
+                    iconSize = 40.dp,
+                    modifier = Modifier.size(156.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(album.title, style = styles.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    album.artist,
+                    style = styles.footnote,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongShelf(
+    title: String,
+    songs: List<Song>,
+    bitmaps: Map<String, Bitmap>,
+    onPlaySong: (Song) -> Unit,
+) {
+    val colors = MochiTheme.colorScheme
+    val styles = MochiTheme.textStyles
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 2.dp),
+    ) {
+        items(songs, key = { "$title-${it.id}" }) { song ->
+            Column(
+                modifier = Modifier
+                    .width(156.dp)
+                    .mochiPressDeform()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onPlaySong(song) },
+            ) {
+                AlbumArtwork(
+                    bitmap = bitmaps[song.id],
+                    seedColor = Color(song.seedColorArgb),
+                    cornerRadius = 18.dp,
+                    iconSize = 40.dp,
+                    modifier = Modifier.size(156.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(song.title, style = styles.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    song.artist,
+                    style = styles.footnote,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
