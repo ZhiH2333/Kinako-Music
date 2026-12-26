@@ -13,11 +13,12 @@ class LocalApiServer(
     private val token: String,
 ) : NanoHTTPD(if (lan) "0.0.0.0" else "127.0.0.1", 17890) {
     override fun serve(session: IHTTPSession): Response {
-        if (token.isNotBlank()) {
-            val provided = session.headers["x-kinako-token"] ?: session.parameters["token"]?.firstOrNull()
-            if (provided != token) {
-                return json(Response.Status.UNAUTHORIZED, JSONObject().put("error", "unauthorized"))
-            }
+        if (token.isBlank()) {
+            return json(Response.Status.UNAUTHORIZED, JSONObject().put("error", "token required"))
+        }
+        val provided = session.headers["x-kinako-token"] ?: session.parameters["token"]?.firstOrNull()
+        if (provided != token) {
+            return json(Response.Status.UNAUTHORIZED, JSONObject().put("error", "unauthorized"))
         }
         val app = context.applicationContext as MusicApplication
         return when (session.uri) {

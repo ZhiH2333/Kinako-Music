@@ -24,7 +24,7 @@ object LyricsResolver {
         forceRefresh: Boolean = false,
     ): ResolvedLyrics {
         val local = LocalLibrary.readLocalLyrics(song).map { line ->
-            line.copy(timeMs = (line.timeMs + offsetMs).coerceAtLeast(0L))
+            line.shifted(offsetMs)
         }
         if (local.isNotEmpty()) {
             repository.setLyrics(song.id, local.joinToString("\n") { it.text })
@@ -49,7 +49,7 @@ object LyricsResolver {
             )
             if (lines.isNotEmpty() && source != LyricsSource.Missing && source != LyricsSource.OfflineFallback) {
                 return ResolvedLyrics(
-                    lines.map { it.copy(timeMs = (it.timeMs + offsetMs).coerceAtLeast(0L)) },
+                    lines.map { it.shifted(offsetMs) },
                     source,
                 )
             }

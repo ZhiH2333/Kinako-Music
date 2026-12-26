@@ -1,6 +1,10 @@
 package com.example.music
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import com.example.music.audio.AudioPathInfo
 import com.example.music.audio.OutputDevice
 import kotlinx.collections.immutable.persistentListOf
@@ -8,12 +12,16 @@ import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.list.MochiListPickerRow
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.list.MochiListSliderRow
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiCompactTitleScaffold
 
 private val PaletteLabels = persistentListOf("灵动", "鲜明", "克制")
 private val DefaultModeLabels = persistentListOf("封面", "歌词")
 private val ThemeLabels = persistentListOf("深色", "浅色", "跟随系统")
+private val ChannelLabels = persistentListOf("立体声", "单声道")
+
+private enum class SettingsPage { Home, Appearance, Playback, Audio, Lyrics, Library, Network, Privacy, About }
 
 @Composable
 fun SettingsScreen(
@@ -40,289 +48,360 @@ fun SettingsScreen(
     onBackup: () -> Unit = {},
     onRestore: () -> Unit = {},
     onSleep: (Int) -> Unit = {},
+    onSleepSongs: (Int) -> Unit = {},
     onScheduleAlarm: () -> Unit = {},
+    onOpenMissing: () -> Unit = {},
+    onOpenDuplicates: () -> Unit = {},
+    sleepRemainingMs: Long = 0L,
 ) {
+    var page by rememberSaveable { mutableIntStateOf(SettingsPage.Home.ordinal) }
+    val current = SettingsPage.entries.getOrElse(page) { SettingsPage.Home }
+    val title = when (current) {
+        SettingsPage.Home -> "设置"
+        SettingsPage.Appearance -> "外观"
+        SettingsPage.Playback -> "播放"
+        SettingsPage.Audio -> "音质与输出"
+        SettingsPage.Lyrics -> "歌词与封面"
+        SettingsPage.Library -> "曲库"
+        SettingsPage.Network -> "网络与投送"
+        SettingsPage.Privacy -> "隐私与扩展"
+        SettingsPage.About -> "关于"
+    }
     MochiCompactTitleScaffold(
-        title = "设置",
-        navigationIcon = { MochiBackButton(onClick = onBack) },
+        title = title,
+        navigationIcon = {
+            MochiBackButton(onClick = {
+                if (current == SettingsPage.Home) onBack() else page = SettingsPage.Home.ordinal
+            })
+        },
     ) {
-        MochiListSection(
-            header = "外观",
-            footer = "封面取色会跟着当前歌曲变化。玻璃材质在较旧的系统上会退回毛玻璃或实色。",
-        ) {
-            MochiListPickerRow(
-                title = "主题",
-                options = ThemeLabels,
-                selectedIndex = settings.themeMode.ordinal,
-                onSelect = { onSettingsChange(settings.copy(themeMode = ThemeMode.entries[it])) },
+        when (current) {
+            SettingsPage.Home -> SettingsHome(
+                onOpen = { page = it.ordinal },
             )
-            MochiListRow(
-                title = "动态封面取色",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.dynamicAlbumColor,
-                        onCheckedChange = { onSettingsChange(settings.copy(dynamicAlbumColor = it)) },
-                    )
-                },
+            SettingsPage.Appearance -> AppearancePage(settings, onSettingsChange)
+            SettingsPage.Playback -> PlaybackPage(settings, onSettingsChange, onSleep, onSleepSongs, onScheduleAlarm, sleepRemainingMs)
+            SettingsPage.Audio -> AudioPage(settings, onSettingsChange, outputs, audioPath)
+            SettingsPage.Lyrics -> LyricsPage(settings, onSettingsChange, enrichedCount, totalCount, fetchingAll, onRefreshAllMetadata)
+            SettingsPage.Library -> LibraryPage(
+                scanning, totalCount, missingCount, duplicateCount,
+                onRescanLibrary, onAddFolder, onOpenBrowse, onOpenMissing, onOpenDuplicates, onBackup, onRestore, onOpenTools,
             )
-            MochiListRow(
-                title = "纯黑背景",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.pureBlackDark,
-                        onCheckedChange = { onSettingsChange(settings.copy(pureBlackDark = it)) },
-                    )
-                },
-            )
-            MochiListRow(
-                title = "玻璃材质",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.glassMaterials,
-                        onCheckedChange = { onSettingsChange(settings.copy(glassMaterials = it)) },
-                    )
-                },
-            )
-            MochiListPickerRow(
-                title = "色彩风格",
-                options = PaletteLabels,
-                selectedIndex = settings.palette.ordinal,
-                onSelect = { onSettingsChange(settings.copy(palette = PaletteChoice.entries[it])) },
-            )
-            MochiListPickerRow(
-                title = "默认播放视图",
-                options = DefaultModeLabels,
-                selectedIndex = settings.defaultVisualMode.ordinal.coerceIn(0, DefaultModeLabels.lastIndex),
-                onSelect = { onSettingsChange(settings.copy(defaultVisualMode = PlayerVisualMode.entries[it])) },
-            )
+            SettingsPage.Network -> NetworkPage(settings, onSettingsChange, onAddNas, onScanDlna)
+            SettingsPage.Privacy -> PrivacyPage(settings, onSettingsChange, onOpenStats, onTogglePin)
+            SettingsPage.About -> AboutPage()
         }
+    }
+}
 
-        MochiListSection(header = "曲库", footer = "重新读取设备上的音频文件，扫描在后台进行。") {
-            MochiListRow(
-                title = "重新扫描",
-                value = if (scanning) "扫描中" else "$totalCount 首",
-                loading = scanning,
-                onClick = if (scanning) null else onRescanLibrary,
-            )
-            MochiListRow(title = "添加文件夹曲库", onClick = onAddFolder)
-            MochiListRow(title = "艺人、文件夹与播放列表", onClick = onOpenBrowse)
-            MochiListRow(title = "缺失文件", value = "$missingCount")
-            MochiListRow(title = "疑似重复", value = "$duplicateCount")
-            MochiListRow(title = "备份曲库数据库", onClick = onBackup)
-            MochiListRow(title = "恢复曲库数据库", onClick = onRestore)
-        }
+@Composable
+private fun SettingsHome(onOpen: (SettingsPage) -> Unit) {
+    MochiListSection {
+        MochiListRow(title = "外观", chevron = true, onClick = { onOpen(SettingsPage.Appearance) })
+        MochiListRow(title = "播放", chevron = true, onClick = { onOpen(SettingsPage.Playback) })
+        MochiListRow(title = "音质与输出", chevron = true, onClick = { onOpen(SettingsPage.Audio) })
+        MochiListRow(title = "歌词与封面", chevron = true, onClick = { onOpen(SettingsPage.Lyrics) })
+        MochiListRow(title = "曲库", chevron = true, onClick = { onOpen(SettingsPage.Library) })
+        MochiListRow(title = "网络与投送", chevron = true, onClick = { onOpen(SettingsPage.Network) })
+        MochiListRow(title = "隐私与扩展", chevron = true, onClick = { onOpen(SettingsPage.Privacy) })
+        MochiListRow(title = "关于", chevron = true, onClick = { onOpen(SettingsPage.About) })
+    }
+}
 
-        MochiListSection(header = "播放") {
-            MochiListRow(
-                title = "无缝播放",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.gapless,
-                        onCheckedChange = { onSettingsChange(settings.copy(gapless = it)) },
-                    )
-                },
-            )
-            MochiListRow(
-                title = "交叉淡化",
-                value = "${settings.crossfadeMs} ms",
-                onClick = {
-                    val next = when (settings.crossfadeMs) {
-                        0 -> 2000
-                        2000 -> 4000
-                        else -> 0
-                    }
-                    onSettingsChange(settings.copy(crossfadeMs = next))
-                },
-            )
-            MochiListRow(title = "睡眠定时 15 分钟", onClick = { onSleep(15) })
-            MochiListRow(title = "睡眠定时 30 分钟", onClick = { onSleep(30) })
-            MochiListRow(title = "关闭睡眠定时", onClick = { onSleep(0) })
-            MochiListRow(title = "10 分钟后开始播放", onClick = onScheduleAlarm)
-            MochiListRow(
-                title = "断点续播",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.resumeOnStart,
-                        onCheckedChange = { onSettingsChange(settings.copy(resumeOnStart = it)) },
-                    )
-                },
-            )
-        }
+@Composable
+private fun AppearancePage(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit) {
+    MochiListSection(header = "主题", footer = "封面取色会跟着当前歌曲变化。") {
+        MochiListPickerRow(
+            title = "主题",
+            options = ThemeLabels,
+            selectedIndex = settings.themeMode.ordinal,
+            onSelect = { onSettingsChange(settings.copy(themeMode = ThemeMode.entries[it])) },
+        )
+        MochiListRow(
+            title = "动态封面取色",
+            trailing = { MochiSwitch(checked = settings.dynamicAlbumColor, onCheckedChange = { onSettingsChange(settings.copy(dynamicAlbumColor = it)) } ) },
+        )
+        MochiListRow(
+            title = "纯黑背景",
+            trailing = { MochiSwitch(checked = settings.pureBlackDark, onCheckedChange = { onSettingsChange(settings.copy(pureBlackDark = it)) } ) },
+        )
+        MochiListRow(
+            title = "玻璃材质",
+            trailing = { MochiSwitch(checked = settings.glassMaterials, onCheckedChange = { onSettingsChange(settings.copy(glassMaterials = it)) } ) },
+        )
+        MochiListPickerRow(
+            title = "色彩风格",
+            options = PaletteLabels,
+            selectedIndex = settings.palette.ordinal,
+            onSelect = { onSettingsChange(settings.copy(palette = PaletteChoice.entries[it])) },
+        )
+        MochiListPickerRow(
+            title = "默认播放视图",
+            options = DefaultModeLabels,
+            selectedIndex = settings.defaultVisualMode.ordinal.coerceIn(0, DefaultModeLabels.lastIndex),
+            onSelect = { onSettingsChange(settings.copy(defaultVisualMode = PlayerVisualMode.entries[it])) },
+        )
+    }
+}
 
-        MochiListSection(header = "音质与输出", footer = "手机扬声器路径通常经过系统混音。USB 独占和 DSD DoP 仅在设备允许时尝试。") {
-            MochiListRow(
-                title = "ReplayGain",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.replayGain,
-                        onCheckedChange = { onSettingsChange(settings.copy(replayGain = it)) },
-                    )
-                },
-            )
-            MochiListRow(
-                title = "均衡器",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.equalizerEnabled,
-                        onCheckedChange = { onSettingsChange(settings.copy(equalizerEnabled = it)) },
-                    )
-                },
-            )
-            MochiListRow(
-                title = "跟随源采样率",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.followSampleRate,
-                        onCheckedChange = { onSettingsChange(settings.copy(followSampleRate = it)) },
-                    )
-                },
-            )
-            MochiListRow(
-                title = "USB 独占优先",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.exclusiveUsb,
-                        onCheckedChange = { onSettingsChange(settings.copy(exclusiveUsb = it)) },
-                    )
-                },
-            )
-            MochiListRow(
-                title = "DSD DoP 优先",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.dsdDop,
-                        onCheckedChange = { onSettingsChange(settings.copy(dsdDop = it)) },
-                    )
-                },
-            )
-            outputs.forEach { device ->
-                MochiListRow(
-                    title = device.name,
-                    subtitle = device.typeLabel,
-                    value = if (settings.preferredDeviceId == device.id) "当前" else "",
-                    onClick = { onSettingsChange(settings.copy(preferredDeviceId = device.id)) },
-                )
-            }
-            audioPath?.let { path ->
-                MochiListRow(title = "输入", value = path.inputFormat)
-                MochiListRow(title = "解码", value = path.decoder)
-                MochiListRow(title = "DSP", value = path.dsp)
-                MochiListRow(title = "输出", value = path.outputDevice)
-                MochiListRow(title = "路径", value = path.mixerNote)
-            }
-        }
+@Composable
+private fun PlaybackPage(
+    settings: AppSettings,
+    onSettingsChange: (AppSettings) -> Unit,
+    onSleep: (Int) -> Unit,
+    onSleepSongs: (Int) -> Unit,
+    onScheduleAlarm: () -> Unit,
+    sleepRemainingMs: Long,
+) {
+    MochiListSection(header = "衔接") {
+        MochiListRow(
+            title = "无缝播放",
+            trailing = { MochiSwitch(checked = settings.gapless, onCheckedChange = { onSettingsChange(settings.copy(gapless = it)) } ) },
+        )
+        MochiListSliderRow(
+            value = settings.crossfadeMs / 12_000f,
+            onValueChange = { onSettingsChange(settings.copy(crossfadeMs = (it * 12_000f).toInt())) },
+            title = "交叉淡化",
+            valueText = if (settings.crossfadeMs == 0) "关闭" else "${settings.crossfadeMs / 1000} 秒",
+            supportingText = "曲末按剩余时间淡出，拖回中段后音量恢复。",
+        )
+        MochiListRow(
+            title = "跳过静音",
+            trailing = { MochiSwitch(checked = settings.skipSilence, onCheckedChange = { onSettingsChange(settings.copy(skipSilence = it)) } ) },
+        )
+        MochiListRow(
+            title = "断点续播",
+            trailing = { MochiSwitch(checked = settings.resumeOnStart, onCheckedChange = { onSettingsChange(settings.copy(resumeOnStart = it)) } ) },
+        )
+    }
+    MochiListSection(header = "速度") {
+        MochiListSliderRow(
+            value = ((settings.playbackSpeed - 0.5f) / 1.5f).coerceIn(0f, 1f),
+            onValueChange = { onSettingsChange(settings.copy(playbackSpeed = 0.5f + it * 1.5f)) },
+            title = "播放速度",
+            valueText = "${"%.2f".format(settings.playbackSpeed)}x",
+        )
+        MochiListSliderRow(
+            value = ((settings.playbackPitch - 0.5f) / 1.5f).coerceIn(0f, 1f),
+            onValueChange = { onSettingsChange(settings.copy(playbackPitch = 0.5f + it * 1.5f)) },
+            title = "变调",
+            valueText = "${"%.2f".format(settings.playbackPitch)}x",
+        )
+    }
+    MochiListSection(header = "睡眠定时", footer = if (sleepRemainingMs > 0) "剩余 ${sleepRemainingMs / 60_000} 分钟" else "到时暂停播放。") {
+        MochiListSliderRow(
+            value = (settings.sleepTimerMinutes / 90f).coerceIn(0f, 1f),
+            onValueChange = {
+                val minutes = (it * 90f).toInt()
+                onSettingsChange(settings.copy(sleepTimerMinutes = minutes))
+                onSleep(minutes)
+            },
+            title = "分钟",
+            valueText = if (settings.sleepTimerMinutes == 0) "关闭" else "${settings.sleepTimerMinutes} 分钟",
+        )
+        MochiListRow(title = "播完 3 首后暂停", onClick = { onSleepSongs(3) })
+        MochiListRow(title = "关闭睡眠定时", onClick = { onSleep(0); onSleepSongs(0) })
+        MochiListRow(title = "10 分钟后开始播放", onClick = onScheduleAlarm)
+    }
+}
 
-        MochiListSection(
-            header = "歌词与封面",
-            footer = "歌词按本地文件、LRCLIB、QQ 音乐、网易云的顺序查找，只用于本机播放。在线补全默认关闭。",
-        ) {
-            MochiListRow(
-                title = "自动补全封面",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.autoFetchMetadata,
-                        onCheckedChange = { onSettingsChange(settings.copy(autoFetchMetadata = it)) },
-                    )
+@Composable
+private fun AudioPage(
+    settings: AppSettings,
+    onSettingsChange: (AppSettings) -> Unit,
+    outputs: List<OutputDevice>,
+    audioPath: AudioPathInfo?,
+) {
+    MochiListSection(header = "处理", footer = "手机扬声器经过系统混音，不能视为 bit-perfect。") {
+        MochiListRow(
+            title = "ReplayGain",
+            trailing = { MochiSwitch(checked = settings.replayGain, onCheckedChange = { onSettingsChange(settings.copy(replayGain = it)) } ) },
+        )
+        MochiListRow(
+            title = "均衡器",
+            trailing = { MochiSwitch(checked = settings.equalizerEnabled, onCheckedChange = { onSettingsChange(settings.copy(equalizerEnabled = it)) } ) },
+        )
+        val bands = settings.eqBands.split(',').map { it.trim().toFloatOrNull() ?: 0f }
+        bands.forEachIndexed { index, level ->
+            MochiListSliderRow(
+                value = ((level + 12f) / 24f).coerceIn(0f, 1f),
+                onValueChange = { next ->
+                    val updated = bands.toMutableList()
+                    updated[index] = next * 24f - 12f
+                    onSettingsChange(settings.copy(eqBands = updated.joinToString(",") { "%.0f".format(it) }))
                 },
-            )
-            MochiListRow(
-                title = "自动搜寻歌词",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.autoFetchLyrics,
-                        onCheckedChange = { onSettingsChange(settings.copy(autoFetchLyrics = it)) },
-                    )
-                },
-            )
-            MochiListRow(
-                title = "同步全部曲目",
-                value = if (fetchingAll) "进行中" else "$enrichedCount/$totalCount",
-                loading = fetchingAll,
-                onClick = if (fetchingAll) null else onRefreshAllMetadata,
-            )
-            MochiListRow(
-                title = "悬浮歌词",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.floatingLyrics,
-                        onCheckedChange = { onSettingsChange(settings.copy(floatingLyrics = it)) },
-                    )
-                },
-            )
-            MochiListRow(
-                title = "歌词偏移",
-                value = "${settings.lyricsOffsetMs} ms",
-                onClick = {
-                    val next = if (settings.lyricsOffsetMs >= 1000L) 0L else settings.lyricsOffsetMs + 250L
-                    onSettingsChange(settings.copy(lyricsOffsetMs = next))
-                },
+                title = "频段 ${index + 1}",
+                valueText = "${level.toInt()} dB",
             )
         }
+        MochiListPickerRow(
+            title = "声道",
+            options = ChannelLabels,
+            selectedIndex = if (settings.channelMode == "mono") 1 else 0,
+            onSelect = { onSettingsChange(settings.copy(channelMode = if (it == 1) "mono" else "stereo")) },
+        )
+        MochiListRow(
+            title = "USB 首选设备",
+            trailing = { MochiSwitch(checked = settings.exclusiveUsb, onCheckedChange = { onSettingsChange(settings.copy(exclusiveUsb = it)) } ) },
+        )
+        MochiListRow(
+            title = "DSD 解码为 PCM",
+            subtitle = "系统路径无法输出原生 DSD",
+            trailing = { MochiSwitch(checked = settings.dsdDop, onCheckedChange = { onSettingsChange(settings.copy(dsdDop = it)) } ) },
+        )
+    }
+    MochiListSection(header = "输出设备") {
+        MochiListRow(
+            title = "系统默认",
+            value = if (settings.preferredDeviceId < 0) "当前" else "",
+            onClick = { onSettingsChange(settings.copy(preferredDeviceId = -1)) },
+        )
+        outputs.forEach { device ->
+            MochiListRow(
+                title = device.name,
+                subtitle = device.typeLabel,
+                value = if (settings.preferredDeviceId == device.id) "当前" else "",
+                onClick = { onSettingsChange(settings.copy(preferredDeviceId = device.id)) },
+            )
+        }
+    }
+    audioPath?.let { path ->
+        MochiListSection(header = "音频路径") {
+            MochiListRow(title = "输入", value = path.inputFormat)
+            MochiListRow(title = "解码", value = path.decoder)
+            MochiListRow(title = "处理", value = path.dsp)
+            MochiListRow(title = "输出", value = path.outputDevice)
+            MochiListRow(title = "路径", value = path.mixerNote)
+        }
+    }
+}
 
-        MochiListSection(header = "隐私与扩展", footer = "离线优先，无遥测。局域网能力默认关闭。") {
-            MochiListRow(
-                title = "本地 HTTP API",
-                subtitle = "默认仅本机 127.0.0.1:17890",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.httpApiEnabled,
-                        onCheckedChange = { onSettingsChange(settings.copy(httpApiEnabled = it)) },
-                    )
-                },
-            )
-            MochiListRow(
-                title = "允许局域网访问 API",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.httpApiLan,
-                        onCheckedChange = { onSettingsChange(settings.copy(httpApiLan = it)) },
-                    )
-                },
-            )
-            MochiListRow(
-                title = "MusicBrainz 标签",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.musicBrainz,
-                        onCheckedChange = { onSettingsChange(settings.copy(musicBrainz = it)) },
-                    )
-                },
-            )
-            MochiListRow(
-                title = "频谱可视化",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.visualizer,
-                        onCheckedChange = { onSettingsChange(settings.copy(visualizer = it)) },
-                    )
-                },
-            )
-            MochiListRow(title = "统计报表", onClick = onOpenStats)
-            MochiListRow(title = "文件整理工具", onClick = onOpenTools)
-            MochiListRow(
-                title = "应用锁 PIN",
-                value = if (settings.pinEnabled) "已开启" else "关闭",
-                onClick = onTogglePin,
-            )
-            MochiListRow(title = "添加 NAS 源", onClick = onAddNas)
-            MochiListRow(title = "扫描局域网 DLNA", onClick = onScanDlna)
-            MochiListRow(
-                title = "Chromecast",
-                subtitle = "可选投送，默认关闭",
-                trailing = {
-                    MochiSwitch(
-                        checked = settings.chromecast,
-                        onCheckedChange = { onSettingsChange(settings.copy(chromecast = it)) },
-                    )
-                },
-            )
-        }
+@Composable
+private fun LyricsPage(
+    settings: AppSettings,
+    onSettingsChange: (AppSettings) -> Unit,
+    enrichedCount: Int,
+    totalCount: Int,
+    fetchingAll: Boolean,
+    onRefreshAllMetadata: () -> Unit,
+) {
+    MochiListSection(footer = "在线歌词默认关闭。打开后只搜当前曲，也可在播放页手动挑选。") {
+        MochiListRow(
+            title = "自动补全封面",
+            trailing = { MochiSwitch(checked = settings.autoFetchMetadata, onCheckedChange = { onSettingsChange(settings.copy(autoFetchMetadata = it)) } ) },
+        )
+        MochiListRow(
+            title = "自动搜寻歌词",
+            trailing = { MochiSwitch(checked = settings.autoFetchLyrics, onCheckedChange = { onSettingsChange(settings.copy(autoFetchLyrics = it)) } ) },
+        )
+        MochiListRow(
+            title = "同步全部曲目",
+            value = if (fetchingAll) "进行中" else "$enrichedCount/$totalCount",
+            loading = fetchingAll,
+            onClick = if (fetchingAll) null else onRefreshAllMetadata,
+        )
+        MochiListRow(
+            title = "悬浮歌词",
+            trailing = { MochiSwitch(checked = settings.floatingLyrics, onCheckedChange = { onSettingsChange(settings.copy(floatingLyrics = it)) } ) },
+        )
+        MochiListSliderRow(
+            value = ((settings.lyricsOffsetMs + 2_000L) / 4_000f).coerceIn(0f, 1f),
+            onValueChange = { onSettingsChange(settings.copy(lyricsOffsetMs = (it * 4_000f).toLong() - 2_000L)) },
+            title = "歌词偏移",
+            valueText = "${settings.lyricsOffsetMs} ms",
+            supportingText = "正值延后，负值提前。",
+        )
+    }
+}
 
-        MochiListSection(header = "关于") {
-            MochiListRow(title = "界面组件", value = "Mochi Compose 0.7.0")
-            MochiListRow(title = "歌词来源", value = "本地、LRCLIB、QQ、网易云")
-            MochiListRow(title = "播放引擎", value = "Media3 + FFmpeg 扩展")
-            MochiListRow(title = "隐私", value = "离线优先，无遥测")
-        }
+@Composable
+private fun LibraryPage(
+    scanning: Boolean,
+    totalCount: Int,
+    missingCount: Int,
+    duplicateCount: Int,
+    onRescanLibrary: () -> Unit,
+    onAddFolder: () -> Unit,
+    onOpenBrowse: () -> Unit,
+    onOpenMissing: () -> Unit,
+    onOpenDuplicates: () -> Unit,
+    onBackup: () -> Unit,
+    onRestore: () -> Unit,
+    onOpenTools: () -> Unit,
+) {
+    MochiListSection {
+        MochiListRow(
+            title = "重新扫描",
+            value = if (scanning) "扫描中" else "$totalCount 首",
+            loading = scanning,
+            onClick = if (scanning) null else onRescanLibrary,
+        )
+        MochiListRow(title = "添加文件夹曲库", onClick = onAddFolder)
+        MochiListRow(title = "艺人、文件夹与播放列表", chevron = true, onClick = onOpenBrowse)
+        MochiListRow(title = "缺失文件", value = "$missingCount", onClick = onOpenMissing)
+        MochiListRow(title = "疑似重复", value = "$duplicateCount", onClick = onOpenDuplicates)
+        MochiListRow(title = "备份曲库数据库", onClick = onBackup)
+        MochiListRow(title = "恢复曲库数据库", onClick = onRestore)
+        MochiListRow(title = "文件整理工具", chevron = true, onClick = onOpenTools)
+    }
+}
+
+@Composable
+private fun NetworkPage(
+    settings: AppSettings,
+    onSettingsChange: (AppSettings) -> Unit,
+    onAddNas: () -> Unit,
+    onScanDlna: () -> Unit,
+) {
+    MochiListSection(footer = "没有填写地址或账号时，这些入口不会访问网络。") {
+        MochiListRow(title = "添加 NAS 源", onClick = onAddNas)
+        MochiListRow(title = "扫描局域网 DLNA", onClick = onScanDlna)
+        MochiListRow(
+            title = "Chromecast",
+            trailing = { MochiSwitch(checked = settings.chromecast, onCheckedChange = { onSettingsChange(settings.copy(chromecast = it)) } ) },
+        )
+        MochiListRow(
+            title = "MusicBrainz 标签",
+            trailing = { MochiSwitch(checked = settings.musicBrainz, onCheckedChange = { onSettingsChange(settings.copy(musicBrainz = it)) } ) },
+        )
+    }
+}
+
+@Composable
+private fun PrivacyPage(
+    settings: AppSettings,
+    onSettingsChange: (AppSettings) -> Unit,
+    onOpenStats: () -> Unit,
+    onTogglePin: () -> Unit,
+) {
+    MochiListSection(footer = "离线优先，无遥测。局域网接口打开后必须设置令牌。") {
+        MochiListRow(
+            title = "本地 HTTP API",
+            trailing = { MochiSwitch(checked = settings.httpApiEnabled, onCheckedChange = { onSettingsChange(settings.copy(httpApiEnabled = it)) } ) },
+        )
+        MochiListRow(
+            title = "允许局域网访问 API",
+            trailing = { MochiSwitch(checked = settings.httpApiLan, onCheckedChange = { onSettingsChange(settings.copy(httpApiLan = it)) } ) },
+        )
+        MochiListRow(title = "统计报表", onClick = onOpenStats)
+        MochiListRow(
+            title = "应用锁 PIN",
+            value = if (settings.pinEnabled) "已开启" else "关闭",
+            onClick = onTogglePin,
+        )
+        MochiListRow(
+            title = "频谱可视化",
+            trailing = { MochiSwitch(checked = settings.visualizer, onCheckedChange = { onSettingsChange(settings.copy(visualizer = it)) } ) },
+        )
+    }
+}
+
+@Composable
+private fun AboutPage() {
+    MochiListSection {
+        MochiListRow(title = "界面组件", value = "Mochi Compose 0.7.0")
+        MochiListRow(title = "歌词来源", value = "本地、LRCLIB、QQ、网易云")
+        MochiListRow(title = "播放引擎", value = "Media3 + FFmpeg 扩展")
+        MochiListRow(title = "隐私", value = "离线优先，无遥测")
     }
 }

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -17,23 +19,44 @@ import androidx.room.RoomDatabase
         LibraryEntity::class,
         ScanStateEntity::class,
     ],
-    version = 1,
-    exportSchema = false,
+    version = 2,
+    exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
     abstract fun dao(): MusicDao
 
     companion object {
+        const val NAME = "kinako-library.db"
+
         @Volatile
         private var instance: MusicDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tracks_albumArtist ON tracks(albumArtist)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_tracks_rating ON tracks(rating)")
+            }
+        }
+
         fun get(context: Context): MusicDatabase =
             instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    MusicDatabase::class.java,
-                    "kinako-library.db",
-                ).fallbackToDestructiveMigration().build().also { instance = it }
+                instance ?: open(context.applicationContext).also { instance = it }
             }
+
+        fun checkpoint(context: Context) {
+            get(context).openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").close()
+        }
+
+        fun closeAndReset() {
+            synchronized(this) {
+                instance?.close()
+                instance = null
+            }
+        }
+
+        private fun open(context: Context): MusicDatabase =
+            Room.databaseBuilder(context, MusicDatabase::class.java, NAME)
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }

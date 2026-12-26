@@ -18,6 +18,8 @@ import com.example.music.seedColorArgb
         Index("libraryId"),
         Index("favorite"),
         Index("missing"),
+        Index("albumArtist"),
+        Index("rating"),
     ],
 )
 data class TrackEntity(

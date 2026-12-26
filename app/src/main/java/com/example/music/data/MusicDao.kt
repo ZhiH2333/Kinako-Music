@@ -24,6 +24,44 @@ interface MusicDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
+    @Query("SELECT * FROM tracks WHERE libraryId = :libraryId")
+    suspend fun tracksForLibrary(libraryId: String): List<TrackEntity>
+
+    @Query("SELECT * FROM tracks WHERE missing = 0 AND (sampleRate = 0 OR lyrics = '')")
+    suspend fun tracksNeedingTags(): List<TrackEntity>
+
+    @Query(
+        """
+        UPDATE tracks SET
+            title = :title, artist = :artist, album = :album, albumArtist = :albumArtist,
+            trackNumber = :trackNumber, discNumber = :discNumber, year = :year, genre = :genre,
+            composer = :composer, durationMs = :durationMs, sampleRate = :sampleRate, bitDepth = :bitDepth,
+            bitrate = :bitrate, channels = :channels, lyrics = :lyrics,
+            replayGainTrack = :replayGainTrack, replayGainAlbum = :replayGainAlbum
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateScannedTags(
+        id: String,
+        title: String,
+        artist: String,
+        album: String,
+        albumArtist: String,
+        trackNumber: Int,
+        discNumber: Int,
+        year: Int,
+        genre: String,
+        composer: String,
+        durationMs: Long,
+        sampleRate: Int,
+        bitDepth: Int,
+        bitrate: Int,
+        channels: Int,
+        lyrics: String,
+        replayGainTrack: Float?,
+        replayGainAlbum: Float?,
+    )
+
     @Query("UPDATE tracks SET missing = 1 WHERE libraryId = :libraryId AND id NOT IN (:keepIds)")
     suspend fun markMissingExcept(libraryId: String, keepIds: List<String>)
 
@@ -70,7 +108,8 @@ interface MusicDao {
         """
         SELECT * FROM tracks WHERE missing = 0 AND (
             title LIKE :like OR artist LIKE :like OR album LIKE :like OR
-            albumArtist LIKE :like OR folder LIKE :like OR genre LIKE :like OR lyrics LIKE :like
+            albumArtist LIKE :like OR folder LIKE :like OR genre LIKE :like OR lyrics LIKE :like OR
+            path LIKE :like OR composer LIKE :like
         ) ORDER BY title COLLATE NOCASE ASC
         """,
     )

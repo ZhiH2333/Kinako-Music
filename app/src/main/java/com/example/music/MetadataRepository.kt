@@ -11,6 +11,7 @@ import java.net.URL
 import java.net.URLEncoder
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,39 +91,29 @@ object MetadataRepository {
 
             val track = encode(song.title)
             val artist = encode(song.primaryArtist)
-            val direct = queryLrcLib(
-                "https://lrclib.net/api/search?track_name=$track&artist_name=$artist",
-                song,
+            val jobs = listOf(
+                async {
+                    queryLrcLib(
+                        "https://lrclib.net/api/search?track_name=$track&artist_name=$artist",
+                        song,
+                    ) ?: queryLrcLib(
+                        "https://lrclib.net/api/search?q=${encode("${song.title} ${song.primaryArtist}")}",
+                        song,
+                    )
+                },
+                async {
+                    queryMeting(song, server = "tencent", source = LyricsSource.QqMusic) ?: queryQqFallback(song)
+                },
+                async {
+                    queryMeting(song, server = "netease", source = LyricsSource.Netease) ?: queryNeteaseFallback(song)
+                },
             )
-            if (direct != null) {
-                writeCachedLyrics(song.id, direct.first, direct.second)
-                return@withContext direct
-            }
-
-            val broad = queryLrcLib(
-                "https://lrclib.net/api/search?q=${encode("${song.title} ${song.primaryArtist}")}",
-                song,
-            )
-            if (broad != null) {
-                writeCachedLyrics(song.id, broad.first, broad.second)
-                return@withContext broad
-            }
-
-            queryMeting(song, server = "tencent", source = LyricsSource.QqMusic)?.let {
-                writeCachedLyrics(song.id, it.first, it.second)
-                return@withContext it
-            }
-            queryQqFallback(song)?.let {
-                writeCachedLyrics(song.id, it.first, it.second)
-                return@withContext it
-            }
-            queryMeting(song, server = "netease", source = LyricsSource.Netease)?.let {
-                writeCachedLyrics(song.id, it.first, it.second)
-                return@withContext it
-            }
-            queryNeteaseFallback(song)?.let {
-                writeCachedLyrics(song.id, it.first, it.second)
-                return@withContext it
+            val hits = jobs.mapNotNull { runCatching { it.await() }.getOrNull() }
+            val chosen = hits.firstOrNull { it.second == LyricsSource.OnlineSynced }
+                ?: hits.firstOrNull { it.first.size >= 2 }
+            if (chosen != null) {
+                writeCachedLyrics(song.id, chosen.first, chosen.second)
+                return@withContext chosen
             }
 
             emptyList<LyricLine>() to LyricsSource.Missing
@@ -470,8 +461,8 @@ object MetadataRepository {
 
     private fun httpGet(url: String, referer: String? = null): String? = runCatching {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6_000
-            readTimeout = 8_000
+            connectTimeout = 3_500
+            readTimeout = 4_500
             setRequestProperty("User-Agent", "LocalMusic/0.5 (Android)")
             setRequestProperty("Accept", "*/*")
             if (referer != null) setRequestProperty("Referer", referer)

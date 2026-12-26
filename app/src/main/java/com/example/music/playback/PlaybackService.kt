@@ -12,6 +12,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -24,6 +25,7 @@ import com.example.music.audio.AudioPipeline
 import com.example.music.audio.applySpeedPitch
 import com.example.music.data.SettingsStore
 import com.example.music.library.LibraryRepository
+import com.example.music.library.PlayCountGate
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
@@ -38,7 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 @UnstableApi
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var player: ExoPlayer
     private lateinit var repository: LibraryRepository
@@ -52,6 +54,8 @@ class PlaybackService : MediaSessionService() {
     private var abStartMs: Long? = null
     private var abEndMs: Long? = null
     private var countedTrackId: String? = null
+    private var abJob: Job? = null
+    private var sleepSongsLeft: Int = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -79,20 +83,20 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player)
+        session = MediaLibraryService.MediaLibrarySession.Builder(this, player, libraryCallback)
             .setSessionActivity(activityIntent)
-            .setCallback(sessionCallback)
             .build()
         scope.launch { restoreState() }
         persistJob = scope.launch {
             while (isActive) {
-                delay(2_000L)
+                delay(500L)
                 persistSnapshot()
             }
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibraryService.MediaLibrarySession? =
+        session as? MediaLibraryService.MediaLibrarySession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (!player.playWhenReady) {
@@ -110,6 +114,72 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
+    private val libraryCallback = object : MediaLibraryService.MediaLibrarySession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult = sessionCallback.onConnect(session, controller)
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ) = sessionCallback.onCustomCommand(session, controller, customCommand, args)
+
+        override fun onGetLibraryRoot(
+            session: MediaLibraryService.MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: MediaLibraryService.LibraryParams?,
+        ) = Futures.immediateFuture(
+            androidx.media3.session.LibraryResult.ofItem(
+                MediaItem.Builder().setMediaId("root").setMediaMetadata(
+                    MediaMetadata.Builder().setTitle("Kinako").setIsBrowsable(true).setIsPlayable(false).build(),
+                ).build(),
+                params,
+            ),
+        )
+
+        override fun onGetChildren(
+            session: MediaLibraryService.MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: MediaLibraryService.LibraryParams?,
+        ): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.LibraryResult<com.google.common.collect.ImmutableList<MediaItem>>> {
+            val songs = runBlocking { repository.allSongs() }
+            val items = when (parentId) {
+                "root" -> listOf(
+                    browseFolder("recent", "最近播放"),
+                    browseFolder("favorites", "收藏"),
+                    browseFolder("albums", "专辑"),
+                    browseFolder("artists", "艺人"),
+                )
+                "favorites" -> songs.filter { it.favorite }.map { it.toMediaItem() }
+                "recent" -> songs.filter { it.lastPlayedAt > 0 }.sortedByDescending { it.lastPlayedAt }.map { it.toMediaItem() }
+                "albums" -> songs.map { it.album }.distinct().map { browseFolder("album:$it", it) }
+                "artists" -> songs.map { it.displayAlbumArtist }.distinct().map { browseFolder("artist:$it", it) }
+                else -> when {
+                    parentId.startsWith("album:") -> songs.filter { it.album == parentId.removePrefix("album:") }.map { it.toMediaItem() }
+                    parentId.startsWith("artist:") -> songs.filter { it.displayAlbumArtist == parentId.removePrefix("artist:") }.map { it.toMediaItem() }
+                    else -> emptyList()
+                }
+            }
+            return Futures.immediateFuture(
+                androidx.media3.session.LibraryResult.ofItemList(
+                    com.google.common.collect.ImmutableList.copyOf(items),
+                    params,
+                ),
+            )
+        }
+    }
+
+    private fun browseFolder(id: String, title: String): MediaItem =
+        MediaItem.Builder().setMediaId(id).setMediaMetadata(
+            MediaMetadata.Builder().setTitle(title).setIsBrowsable(true).setIsPlayable(false).build(),
+        ).build()
+
     private val sessionCallback = object : MediaSession.Callback {
         override fun onConnect(
             session: MediaSession,
@@ -125,6 +195,8 @@ class PlaybackService : MediaSessionService() {
                 .add(SessionCommand(CMD_SLEEP, Bundle.EMPTY))
                 .add(SessionCommand(CMD_AB, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SPEED, Bundle.EMPTY))
+                .add(SessionCommand(CMD_AUDIO, Bundle.EMPTY))
+                .add(SessionCommand(CMD_CLEAR_QUEUE, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -154,6 +226,10 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
                 scope.launch { onTrackEnded() }
+                if (sleepSongsLeft > 0) {
+                    sleepSongsLeft -= 1
+                    if (sleepSongsLeft == 0) player.pause()
+                }
             }
         }
 
@@ -217,7 +293,9 @@ class PlaybackService : MediaSessionService() {
             }
             CMD_SLEEP -> {
                 val minutes = args.getInt(EXTRA_MINUTES)
+                val songs = args.getInt(EXTRA_SLEEP_SONGS)
                 sleepJob?.cancel()
+                sleepSongsLeft = songs.coerceAtLeast(0)
                 if (minutes > 0) {
                     sleepJob = scope.launch {
                         delay(minutes * 60_000L)
@@ -231,10 +309,19 @@ class PlaybackService : MediaSessionService() {
                 if (args.getBoolean(EXTRA_AB_CLEAR)) {
                     abStartMs = null
                     abEndMs = null
+                    abJob?.cancel()
+                } else {
+                    startAbWatcher()
                 }
             }
             CMD_SPEED -> {
                 player.applySpeedPitch(args.getFloat(EXTRA_SPEED, 1f), args.getFloat(EXTRA_PITCH, 1f))
+            }
+            CMD_AUDIO -> applyLiveAudioSettings()
+            CMD_CLEAR_QUEUE -> {
+                queue = QueueSnapshot()
+                applyQueueToPlayer(playWhenReady = false, seekMs = 0L)
+                repository.saveQueue(emptyList())
             }
         }
         persistSnapshot()
@@ -257,9 +344,28 @@ class PlaybackService : MediaSessionService() {
                 seekMs = snapshot.positionMs,
             )
         }
-        refreshEqualizer(player.audioSessionId)
+        applyLiveAudioSettings()
         if (settings.sleepTimerMinutes > 0) {
             handleCommand(CMD_SLEEP, Bundle().apply { putInt(EXTRA_MINUTES, settings.sleepTimerMinutes) })
+        }
+    }
+
+    private suspend fun applyLiveAudioSettings() {
+        val settings = settingsStore.current()
+        player.skipSilenceEnabled = settings.skipSilence
+        player.setPauseAtEndOfMediaItems(!settings.gapless)
+        AudioPipeline.applyPreferredDevice(player, this, settings.preferredDeviceId)
+        refreshEqualizer(player.audioSessionId)
+        player.currentMediaItem?.mediaId?.let { applyTrackGain(it) }
+    }
+
+    private fun startAbWatcher() {
+        abJob?.cancel()
+        abJob = scope.launch {
+            while (isActive && abStartMs != null && abEndMs != null) {
+                enforceAbLoop()
+                delay(200L)
+            }
         }
     }
 
@@ -289,7 +395,10 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun onTrackEnded() {
         val currentId = player.currentMediaItem?.mediaId
-        if (currentId != null) repository.recordPlay(currentId, player.duration.coerceAtLeast(0L))
+        if (currentId != null && PlayCountGate.shouldCount(countedTrackId, currentId, player.currentPosition, ended = true)) {
+            countedTrackId = currentId
+            repository.recordPlay(currentId, player.duration.coerceAtLeast(0L))
+        }
         if (queue.repeatMode == RepeatMode.Sequential && queue.index >= queue.trackIds.lastIndex) {
             player.pause()
         }
@@ -304,7 +413,7 @@ class PlaybackService : MediaSessionService() {
         if (start != null && end != null && player.currentPosition >= end) {
             player.seekTo(start)
         }
-        if (countedTrackId != id && player.currentPosition > 15_000L) {
+        if (PlayCountGate.shouldCount(countedTrackId, id, player.currentPosition, ended = false)) {
             countedTrackId = id
             repository.recordPlay(id, player.duration.coerceAtLeast(0L))
         }
@@ -334,11 +443,18 @@ class PlaybackService : MediaSessionService() {
         enforceAbLoop()
         val settings = settingsStore.current()
         val fade = settings.crossfadeMs
+        val currentSong = songsById[player.currentMediaItem?.mediaId]
+            ?: player.currentMediaItem?.mediaId?.let { repository.song(it) }
+        val base = AudioPipeline.replayGainVolume(currentSong ?: return, settings.replayGain).coerceAtMost(1f)
         if (fade > 0 && player.duration > 0 && player.isPlaying) {
             val remain = player.duration - player.currentPosition
-            if (remain in 1 until fade) {
-                player.volume = (remain.toFloat() / fade.toFloat()).coerceIn(0.05f, 1f)
+            player.volume = if (remain in 1 until fade) {
+                (base * remain.toFloat() / fade.toFloat()).coerceIn(0.05f, 1f)
+            } else {
+                base
             }
+        } else {
+            player.volume = base
         }
     }
 
@@ -352,6 +468,8 @@ class PlaybackService : MediaSessionService() {
         const val CMD_SLEEP = "kinako.sleep"
         const val CMD_AB = "kinako.ab"
         const val CMD_SPEED = "kinako.speed"
+        const val CMD_AUDIO = "kinako.audio"
+        const val CMD_CLEAR_QUEUE = "kinako.clear_queue"
         const val EXTRA_IDS = "ids"
         const val EXTRA_START_ID = "startId"
         const val EXTRA_ID = "id"
@@ -361,6 +479,7 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_TO = "to"
         const val EXTRA_MODE = "mode"
         const val EXTRA_MINUTES = "minutes"
+        const val EXTRA_SLEEP_SONGS = "sleepSongs"
         const val EXTRA_AB_START = "abStart"
         const val EXTRA_AB_END = "abEnd"
         const val EXTRA_AB_CLEAR = "abClear"
@@ -376,9 +495,16 @@ fun Song.toMediaItem(): MediaItem {
         .setAlbumTitle(album)
         .setTrackNumber(trackNumber.takeIf { it > 0 })
         .build()
+    val playable = if (mediaUri.startsWith("smb://") || mediaUri.startsWith("http://") || mediaUri.startsWith("https://")) {
+        runCatching {
+            (com.example.music.MusicApplication.instance.streamProxy).playableUrl(mediaUri)
+        }.getOrDefault(mediaUri)
+    } else {
+        mediaUri
+    }
     val builder = MediaItem.Builder()
         .setMediaId(id)
-        .setUri(mediaUri)
+        .setUri(playable)
         .setMediaMetadata(metadata)
     if (cueStartMs > 0L || cueEndMs > 0L) {
         builder.setClippingConfiguration(

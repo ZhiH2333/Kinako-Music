@@ -17,8 +17,8 @@ import kotlinx.coroutines.flow.map
 
 class LibraryRepository(context: Context) {
     private val appContext = context.applicationContext
-    private val db = MusicDatabase.get(appContext)
-    private val dao = db.dao()
+    private val db get() = MusicDatabase.get(appContext)
+    private val dao get() = db.dao()
 
     val tracks: Flow<List<Song>> = dao.observeTracks().map { list -> list.map { it.toSong() } }
 
@@ -38,15 +38,44 @@ class LibraryRepository(context: Context) {
     ): Int {
         val watermark = if (incremental) dao.scanState("local")?.lastModifiedWatermark ?: 0L else 0L
         val scanned = LibraryScanner.scanMediaStore(appContext, watermark, enrichTags, onProgress)
-        dao.upsertTracks(scanned)
-        if (!incremental) {
-            val keep = scanned.map { it.id }
-            if (keep.isEmpty()) dao.markLibraryMissing("local") else dao.markMissingExcept("local", keep)
-        }
+        val existing = dao.tracksForLibrary("local").associateBy { it.id }
+        dao.upsertTracks(scanned.map { ScanMerge.merge(existing[it.id], it) })
+        val mediaIds = LibraryScanner.listLocalIds(appContext).toSet()
+        val present = (mediaIds + scanned.map { it.id } + existing.keys.filter { id ->
+            mediaIds.any { mediaId -> id == mediaId || id.startsWith("$mediaId-cue-") }
+        }).distinct()
+        if (present.isEmpty()) dao.markLibraryMissing("local") else dao.markMissingExcept("local", present)
+        if (!enrichTags) enrichMissingTags()
         val maxModified = scanned.maxOfOrNull { it.dateModified } ?: System.currentTimeMillis()
         dao.upsertScanState(ScanStateEntity("local", System.currentTimeMillis(), maxModified))
         dao.upsertLibrary(LibraryEntity("local", "本机曲库", "mediastore", "mediastore"))
         return dao.trackCount()
+    }
+
+    suspend fun enrichMissingTags(limit: Int = 400) {
+        dao.tracksNeedingTags().take(limit).forEach { track ->
+            val tags = TagReader.read(appContext, android.net.Uri.parse(track.uri), track.path)
+            dao.updateScannedTags(
+                id = track.id,
+                title = tags.title ?: track.title,
+                artist = tags.artist ?: track.artist,
+                album = tags.album ?: track.album,
+                albumArtist = tags.albumArtist ?: track.albumArtist,
+                trackNumber = tags.trackNumber.takeIf { it > 0 } ?: track.trackNumber,
+                discNumber = tags.discNumber.takeIf { it > 0 } ?: track.discNumber,
+                year = tags.year.takeIf { it > 0 } ?: track.year,
+                genre = tags.genre ?: track.genre,
+                composer = tags.composer ?: track.composer,
+                durationMs = tags.durationMs ?: track.durationMs,
+                sampleRate = tags.sampleRate.takeIf { it > 0 } ?: track.sampleRate,
+                bitDepth = tags.bitDepth.takeIf { it > 0 } ?: track.bitDepth,
+                bitrate = tags.bitrate.takeIf { it > 0 } ?: track.bitrate,
+                channels = tags.channels.takeIf { it > 0 } ?: track.channels,
+                lyrics = tags.lyrics?.ifBlank { track.lyrics } ?: track.lyrics,
+                replayGainTrack = tags.replayGainTrack ?: track.replayGainTrack,
+                replayGainAlbum = tags.replayGainAlbum ?: track.replayGainAlbum,
+            )
+        }
     }
 
     suspend fun addRemoteLibrary(id: String, name: String, kind: String, uri: String, tracks: List<TrackEntity>): Int {
@@ -156,14 +185,30 @@ class LibraryRepository(context: Context) {
 
     suspend fun history(limit: Int = 200) = dao.recentHistory(limit)
 
-    suspend fun backupTo(file: File) {
-        db.close()
-        appContext.getDatabasePath("kinako-library.db").copyTo(file, overwrite = true)
+    suspend fun backupTo(file: File, password: String? = null) {
+        MusicDatabase.checkpoint(appContext)
+        val source = appContext.getDatabasePath(MusicDatabase.NAME)
+        if (password.isNullOrBlank()) {
+            source.copyTo(file, overwrite = true)
+        } else {
+            file.writeBytes(BackupCrypto.encrypt(source.readBytes(), password))
+        }
     }
 
-    suspend fun restoreFrom(file: File) {
-        db.close()
-        file.copyTo(appContext.getDatabasePath("kinako-library.db"), overwrite = true)
+    suspend fun restoreFrom(file: File, password: String? = null) {
+        val raw = file.readBytes()
+        val bytes = if (BackupCrypto.looksEncrypted(raw)) {
+            BackupCrypto.decrypt(raw, password ?: error("备份已加密，需要密码"))
+        } else {
+            raw
+        }
+        MusicDatabase.closeAndReset()
+        val dest = appContext.getDatabasePath(MusicDatabase.NAME)
+        dest.parentFile?.mkdirs()
+        dest.writeBytes(bytes)
+        File(dest.path + "-wal").delete()
+        File(dest.path + "-shm").delete()
+        MusicDatabase.get(appContext)
     }
 
     suspend fun rebuild() {
