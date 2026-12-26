@@ -744,6 +744,8 @@ private fun MusicApp() {
                                         NasSources.scanWebDav(root, nasUser, nasPassword, "nas")
                                     }
                                 }
+                                app.streamProxy.user = nasUser
+                                app.streamProxy.password = nasPassword
                                 val count = repository.addRemoteLibrary("nas", "NAS", if (root.startsWith("smb://")) "smb" else "webdav", root, tracks)
                                 library = repository.allSongs()
                                 nasOpen = false

@@ -495,9 +495,16 @@ fun Song.toMediaItem(): MediaItem {
         .setAlbumTitle(album)
         .setTrackNumber(trackNumber.takeIf { it > 0 })
         .build()
+    val playable = if (mediaUri.startsWith("smb://") || mediaUri.startsWith("http://") || mediaUri.startsWith("https://")) {
+        runCatching {
+            (com.example.music.MusicApplication.instance.streamProxy).playableUrl(mediaUri)
+        }.getOrDefault(mediaUri)
+    } else {
+        mediaUri
+    }
     val builder = MediaItem.Builder()
         .setMediaId(id)
-        .setUri(mediaUri)
+        .setUri(playable)
         .setMediaMetadata(metadata)
     if (cueStartMs > 0L || cueEndMs > 0L) {
         builder.setClippingConfiguration(

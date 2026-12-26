@@ -12,6 +12,7 @@ class MusicApplication : Application() {
         private set
     var apiServer: LocalApiServer? = null
         private set
+    val streamProxy = com.example.music.network.RemoteStreamProxy()
 
     override fun onCreate() {
         super.onCreate()
@@ -19,6 +20,7 @@ class MusicApplication : Application() {
         MetadataRepository.initStorage(this)
         repository = LibraryRepository(this)
         settingsStore = SettingsStore(this)
+        runCatching { streamProxy.start() }
     }
 
     fun startApiIfNeeded(enabled: Boolean, lan: Boolean, token: String) {
