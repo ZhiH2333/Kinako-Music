@@ -24,6 +24,7 @@ import com.example.music.audio.AudioPipeline
 import com.example.music.audio.applySpeedPitch
 import com.example.music.data.SettingsStore
 import com.example.music.library.LibraryRepository
+import com.example.music.library.PlayCountGate
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
@@ -52,6 +53,8 @@ class PlaybackService : MediaSessionService() {
     private var abStartMs: Long? = null
     private var abEndMs: Long? = null
     private var countedTrackId: String? = null
+    private var abJob: Job? = null
+    private var sleepSongsLeft: Int = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -86,7 +89,7 @@ class PlaybackService : MediaSessionService() {
         scope.launch { restoreState() }
         persistJob = scope.launch {
             while (isActive) {
-                delay(2_000L)
+                delay(500L)
                 persistSnapshot()
             }
         }
@@ -125,6 +128,8 @@ class PlaybackService : MediaSessionService() {
                 .add(SessionCommand(CMD_SLEEP, Bundle.EMPTY))
                 .add(SessionCommand(CMD_AB, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SPEED, Bundle.EMPTY))
+                .add(SessionCommand(CMD_AUDIO, Bundle.EMPTY))
+                .add(SessionCommand(CMD_CLEAR_QUEUE, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -154,6 +159,10 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
                 scope.launch { onTrackEnded() }
+                if (sleepSongsLeft > 0) {
+                    sleepSongsLeft -= 1
+                    if (sleepSongsLeft == 0) player.pause()
+                }
             }
         }
 
@@ -217,7 +226,9 @@ class PlaybackService : MediaSessionService() {
             }
             CMD_SLEEP -> {
                 val minutes = args.getInt(EXTRA_MINUTES)
+                val songs = args.getInt(EXTRA_SLEEP_SONGS)
                 sleepJob?.cancel()
+                sleepSongsLeft = songs.coerceAtLeast(0)
                 if (minutes > 0) {
                     sleepJob = scope.launch {
                         delay(minutes * 60_000L)
@@ -231,10 +242,19 @@ class PlaybackService : MediaSessionService() {
                 if (args.getBoolean(EXTRA_AB_CLEAR)) {
                     abStartMs = null
                     abEndMs = null
+                    abJob?.cancel()
+                } else {
+                    startAbWatcher()
                 }
             }
             CMD_SPEED -> {
                 player.applySpeedPitch(args.getFloat(EXTRA_SPEED, 1f), args.getFloat(EXTRA_PITCH, 1f))
+            }
+            CMD_AUDIO -> applyLiveAudioSettings()
+            CMD_CLEAR_QUEUE -> {
+                queue = QueueSnapshot()
+                applyQueueToPlayer(playWhenReady = false, seekMs = 0L)
+                repository.saveQueue(emptyList())
             }
         }
         persistSnapshot()
@@ -257,9 +277,28 @@ class PlaybackService : MediaSessionService() {
                 seekMs = snapshot.positionMs,
             )
         }
-        refreshEqualizer(player.audioSessionId)
+        applyLiveAudioSettings()
         if (settings.sleepTimerMinutes > 0) {
             handleCommand(CMD_SLEEP, Bundle().apply { putInt(EXTRA_MINUTES, settings.sleepTimerMinutes) })
+        }
+    }
+
+    private suspend fun applyLiveAudioSettings() {
+        val settings = settingsStore.current()
+        player.skipSilenceEnabled = settings.skipSilence
+        player.setPauseAtEndOfMediaItems(!settings.gapless)
+        AudioPipeline.applyPreferredDevice(player, this, settings.preferredDeviceId)
+        refreshEqualizer(player.audioSessionId)
+        player.currentMediaItem?.mediaId?.let { applyTrackGain(it) }
+    }
+
+    private fun startAbWatcher() {
+        abJob?.cancel()
+        abJob = scope.launch {
+            while (isActive && abStartMs != null && abEndMs != null) {
+                enforceAbLoop()
+                delay(200L)
+            }
         }
     }
 
@@ -289,7 +328,10 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun onTrackEnded() {
         val currentId = player.currentMediaItem?.mediaId
-        if (currentId != null) repository.recordPlay(currentId, player.duration.coerceAtLeast(0L))
+        if (currentId != null && PlayCountGate.shouldCount(countedTrackId, currentId, player.currentPosition, ended = true)) {
+            countedTrackId = currentId
+            repository.recordPlay(currentId, player.duration.coerceAtLeast(0L))
+        }
         if (queue.repeatMode == RepeatMode.Sequential && queue.index >= queue.trackIds.lastIndex) {
             player.pause()
         }
@@ -304,7 +346,7 @@ class PlaybackService : MediaSessionService() {
         if (start != null && end != null && player.currentPosition >= end) {
             player.seekTo(start)
         }
-        if (countedTrackId != id && player.currentPosition > 15_000L) {
+        if (PlayCountGate.shouldCount(countedTrackId, id, player.currentPosition, ended = false)) {
             countedTrackId = id
             repository.recordPlay(id, player.duration.coerceAtLeast(0L))
         }
@@ -334,11 +376,18 @@ class PlaybackService : MediaSessionService() {
         enforceAbLoop()
         val settings = settingsStore.current()
         val fade = settings.crossfadeMs
+        val currentSong = songsById[player.currentMediaItem?.mediaId]
+            ?: player.currentMediaItem?.mediaId?.let { repository.song(it) }
+        val base = AudioPipeline.replayGainVolume(currentSong ?: return, settings.replayGain).coerceAtMost(1f)
         if (fade > 0 && player.duration > 0 && player.isPlaying) {
             val remain = player.duration - player.currentPosition
-            if (remain in 1 until fade) {
-                player.volume = (remain.toFloat() / fade.toFloat()).coerceIn(0.05f, 1f)
+            player.volume = if (remain in 1 until fade) {
+                (base * remain.toFloat() / fade.toFloat()).coerceIn(0.05f, 1f)
+            } else {
+                base
             }
+        } else {
+            player.volume = base
         }
     }
 
@@ -352,6 +401,8 @@ class PlaybackService : MediaSessionService() {
         const val CMD_SLEEP = "kinako.sleep"
         const val CMD_AB = "kinako.ab"
         const val CMD_SPEED = "kinako.speed"
+        const val CMD_AUDIO = "kinako.audio"
+        const val CMD_CLEAR_QUEUE = "kinako.clear_queue"
         const val EXTRA_IDS = "ids"
         const val EXTRA_START_ID = "startId"
         const val EXTRA_ID = "id"
@@ -361,6 +412,7 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_TO = "to"
         const val EXTRA_MODE = "mode"
         const val EXTRA_MINUTES = "minutes"
+        const val EXTRA_SLEEP_SONGS = "sleepSongs"
         const val EXTRA_AB_START = "abStart"
         const val EXTRA_AB_END = "abEnd"
         const val EXTRA_AB_CLEAR = "abClear"

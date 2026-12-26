@@ -113,6 +113,9 @@ private const val SourceNowPlaying = "now-playing"
 private const val SourceSettings = "settings"
 
 class MainActivity : ComponentActivity() {
+    internal val incomingUri = mutableStateOf<String?>(null)
+    internal val incomingAutoplay = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         mochiEnableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -122,15 +125,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
         val uri = intent?.data ?: @Suppress("DEPRECATION") intent?.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
         if (uri != null) {
+            incomingUri.value = uri.toString()
             intent?.putExtra("open_uri", uri.toString())
         }
         if (intent?.getBooleanExtra(AlarmReceiver.EXTRA_AUTOPLAY, false) == true) {
+            incomingAutoplay.value = true
             intent.putExtra("autoplay", true)
         }
     }
@@ -230,6 +236,7 @@ private fun MusicApp() {
     suspend fun rescanLibrary() {
         scanning = true
         repository.scanLocal(incremental = library.isNotEmpty(), enrichTags = false) {}
+        repository.enrichMissingTags()
         library = repository.allSongs()
         missingCount = repository.missing().size
         duplicateCount = DuplicateDetector.groups(library).size
@@ -274,7 +281,7 @@ private fun MusicApp() {
     LaunchedEffect(settings) {
         visualMode = settings.defaultVisualMode
         playback.setSpeedPitch(settings.playbackSpeed, settings.playbackPitch)
-        playback.setRepeatMode(playbackState.repeatMode)
+        playback.applyAudioSettings()
         app.startApiIfNeeded(settings.httpApiEnabled, settings.httpApiLan, settings.httpApiToken)
         if (settings.floatingLyrics && Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(context)) {
             context.startActivity(
@@ -469,15 +476,19 @@ private fun MusicApp() {
         pendingPlay = null
     }
 
-    LaunchedEffect(library, playbackState.connected) {
-        val incoming = (context as? MainActivity)?.intent?.getStringExtra("open_uri")
-        if (incoming != null) {
-            val match = library.find { it.mediaUri == incoming || it.path == incoming || it.filePath == incoming }
-            if (match != null) playSongs(library, match)
+    val incomingUri = (context as? MainActivity)?.incomingUri?.value
+    val incomingAutoplay = (context as? MainActivity)?.incomingAutoplay?.value == true
+    LaunchedEffect(library, playbackState.connected, incomingUri, incomingAutoplay) {
+        if (incomingUri != null) {
+            val match = library.find { it.mediaUri == incomingUri || it.path == incomingUri || it.filePath == incomingUri }
+            if (match != null) {
+                playSongs(library, match)
+                (context as? MainActivity)?.incomingUri?.value = null
+            }
         }
-        val autoplay = (context as? MainActivity)?.intent?.getBooleanExtra("autoplay", false) == true
-        if (autoplay && library.isNotEmpty() && playbackState.connected) {
+        if (incomingAutoplay && library.isNotEmpty() && playbackState.connected) {
             playback.play()
+            (context as? MainActivity)?.incomingAutoplay?.value = false
         }
     }
 

@@ -34,7 +34,9 @@ data class AudioPathInfo(
 object AudioPipeline {
     fun listOutputs(context: Context): List<OutputDevice> {
         val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { device ->
+        return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .filter { it.type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+            .map { device ->
             OutputDevice(
                 id = device.id,
                 name = device.productName?.toString()?.ifBlank { typeLabel(device.type) } ?: typeLabel(device.type),
@@ -50,6 +52,10 @@ object AudioPipeline {
         if (Build.VERSION.SDK_INT < 23) return
         val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val device = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == deviceId }
+        if (device?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+            player.setPreferredAudioDevice(null)
+            return
+        }
         player.setPreferredAudioDevice(device)
     }
 

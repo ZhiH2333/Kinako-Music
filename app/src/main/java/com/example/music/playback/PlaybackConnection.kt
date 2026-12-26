@@ -139,11 +139,18 @@ class PlaybackConnection(context: Context) {
         controller?.play()
     }
 
-    fun setSleepTimer(minutes: Int) {
+    fun setSleepTimer(minutes: Int, songs: Int = 0) {
         controller?.sendCustomCommand(
             SessionCommand(PlaybackService.CMD_SLEEP, Bundle.EMPTY),
-            Bundle().apply { putInt(PlaybackService.EXTRA_MINUTES, minutes) },
+            Bundle().apply {
+                putInt(PlaybackService.EXTRA_MINUTES, minutes)
+                putInt(PlaybackService.EXTRA_SLEEP_SONGS, songs)
+            },
         )
+    }
+
+    fun clearQueue() {
+        controller?.sendCustomCommand(SessionCommand(PlaybackService.CMD_CLEAR_QUEUE, Bundle.EMPTY), Bundle.EMPTY)
     }
 
     fun setAbLoop(startMs: Long?, endMs: Long?) {
@@ -155,6 +162,10 @@ class PlaybackConnection(context: Context) {
             args.putLong(PlaybackService.EXTRA_AB_END, endMs)
         }
         controller?.sendCustomCommand(SessionCommand(PlaybackService.CMD_AB, Bundle.EMPTY), args)
+    }
+
+    fun applyAudioSettings() {
+        controller?.sendCustomCommand(SessionCommand(PlaybackService.CMD_AUDIO, Bundle.EMPTY), Bundle.EMPTY)
     }
 
     fun setSpeedPitch(speed: Float, pitch: Float) {
