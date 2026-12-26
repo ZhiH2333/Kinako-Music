@@ -138,7 +138,7 @@ fun FluidGradientBackground(
 
     Box(
         modifier = modifier.drawBehind {
-            val deepBase = lerp(animatedPrimary, Color(0xFF0A0B0E), 0.78f)
+            val deepBase = lerp(animatedPrimary, Color(0xFF1A1612), 0.82f)
             drawRect(deepBase)
 
             val w = size.width
@@ -158,14 +158,14 @@ fun FluidGradientBackground(
 
             drawRect(
                 Brush.radialGradient(
-                    colors = listOf(animatedPrimary.copy(alpha = 0.70f), Color.Transparent),
+                    colors = listOf(animatedPrimary.copy(alpha = 0.38f), Color.Transparent),
                     center = orb1,
                     radius = w * 0.95f,
                 ),
             )
             drawRect(
                 Brush.radialGradient(
-                    colors = listOf(animatedSecondary.copy(alpha = 0.55f), Color.Transparent),
+                    colors = listOf(animatedSecondary.copy(alpha = 0.28f), Color.Transparent),
                     center = orb2,
                     radius = w * 0.90f,
                 ),

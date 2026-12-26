@@ -18,7 +18,8 @@ import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
-import ui.feice.mochi.navigation.MochiLargeTitleScaffold
+import ui.feice.mochi.navigation.MochiBackButton
+import ui.feice.mochi.navigation.MochiCompactTitleScaffold
 import ui.feice.mochi.theme.MochiTheme
 
 @Composable
@@ -29,9 +30,11 @@ fun ToolsScreen(
     onMessage: (String) -> Unit,
 ) {
     var pending by remember { mutableStateOf<String?>(null) }
-    MochiLargeTitleScaffold(title = "文件工具") {
-        MochiListSection {
-            MochiListRow(title = "返回", onClick = onBack)
+    val preview = remember(songs, musicRoot, pending) {
+        if (pending == "organize") FileTools.previewOrganize(musicRoot, songs).take(8) else emptyList()
+    }
+    MochiCompactTitleScaffold(title = "文件工具", navigationIcon = { MochiBackButton(onClick = onBack) }) {
+        MochiListSection(footer = "整理根目录：${musicRoot.absolutePath}") {
             MochiListRow(
                 title = "按艺人/专辑整理目录",
                 subtitle = "艺术家/专辑/曲目号 - 标题，执行前需确认",
@@ -62,7 +65,10 @@ fun ToolsScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("确认执行「$action」？此操作会改动本地文件。", color = MochiTheme.colorScheme.onSurface)
+                Text("确认执行这项操作？会改动本地文件。", color = MochiTheme.colorScheme.onSurface)
+                preview.forEach { (song, dest) ->
+                    Text("${song.title} → ${dest.path}", color = MochiTheme.colorScheme.onSurfaceVariant)
+                }
                 MochiButton(onClick = {
                     val count = when (action) {
                         "organize" -> FileTools.organize(musicRoot, songs)

@@ -134,29 +134,34 @@ fun PlayerScreen(
     onBookmark: () -> Unit = {},
     onToggleAb: () -> Unit = {},
     onCycleSpeed: () -> Unit = {},
+    onRemoveFromQueue: (Int) -> Unit = {},
+    onClearQueue: () -> Unit = {},
+    bookmarks: List<Pair<Long, String>> = emptyList(),
+    onSeekBookmark: (Long) -> Unit = {},
 ) {
     val song = state.currentSong(queue)
     val favorite = state.isFavorite(song.id)
     val styles = MochiTheme.textStyles
     val queueSheet = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     var menuOpen by remember { mutableStateOf(false) }
+    var ratingOpen by remember { mutableStateOf(false) }
     val menuItems = remember(enrichment.lyricsSource) {
         persistentListOf(
-            MochiItem(lyricsSourceMenuLabel(enrichment.lyricsSource)),
-            MochiItem("查看歌词", divider = true),
-            MochiItem("重新搜寻歌词"),
-            MochiItem("下一首播放"),
-            MochiItem("加入播放队列"),
-            MochiItem("评分 5 星"),
-            MochiItem("添加书签"),
-            MochiItem("A-B 循环"),
-            MochiItem("切换播放速度"),
+            MochiItem(lyricsSourceMenuLabel(enrichment.lyricsSource), icon = { tint -> MochiLucideIcon("info", tint = tint) }),
+            MochiItem("查看歌词", divider = true, icon = { tint -> MochiLucideIcon("message-square-quote", tint = tint) }),
+            MochiItem("重新搜寻歌词", icon = { tint -> MochiLucideIcon("search", tint = tint) }),
+            MochiItem("下一首播放", icon = { tint -> MochiLucideIcon("list-plus", tint = tint) }),
+            MochiItem("加入播放队列", icon = { tint -> MochiLucideIcon("list-music", tint = tint) }),
+            MochiItem("评分", icon = { tint -> MochiLucideIcon("star", tint = tint) }),
+            MochiItem("添加书签", icon = { tint -> MochiLucideIcon("bookmark", tint = tint) }),
+            MochiItem("A-B 循环", icon = { tint -> MochiLucideIcon("repeat", tint = tint) }),
+            MochiItem("切换播放速度", icon = { tint -> MochiLucideIcon("gauge", tint = tint) }),
         )
     }
 
-    val durationMs = song.durationSeconds * 1000L
-    val currentSeconds = (song.durationSeconds * state.progress).toInt()
-    val currentMs = (durationMs * state.progress).toLong()
+    val durationMs = state.durationMs.takeIf { it > 0L } ?: (song.durationSeconds * 1000L)
+    val currentMs = state.positionMs.takeIf { it > 0L } ?: (durationMs * state.progress).toLong()
+    val currentSeconds = (currentMs / 1000L).toInt()
     val lyrics = enrichment.lyrics
     val activeLineIdx = remember(lyrics, currentMs) { activeLyricIndex(lyrics, currentMs) }
 
@@ -237,7 +242,7 @@ fun PlayerScreen(
                             2 -> onRefetchMetadata()
                             3 -> onPlayNext()
                             4 -> onAppend()
-                            5 -> onRate(5)
+                            5 -> ratingOpen = true
                             6 -> onBookmark()
                             7 -> onToggleAb()
                             8 -> onCycleSpeed()
@@ -511,6 +516,9 @@ fun PlayerScreen(
                     MochiSheetHeader(
                         title = "播放队列",
                         actions = {
+                            MochiIconButton(onClick = onClearQueue, size = 44.dp) {
+                                MochiLucideIcon("trash-2", size = 18.dp, contentDescription = "清空队列")
+                            }
                             MochiIconButton(onClick = { queueSheet.hide() }, size = 44.dp) {
                                 MochiLucideIcon("x", size = 18.dp, contentDescription = "关闭队列")
                             }
@@ -542,8 +550,31 @@ fun PlayerScreen(
                                         modifier = Modifier.size(40.dp),
                                     )
                                 },
+                                trailing = {
+                                    MochiIconButton(onClick = { onRemoveFromQueue(idx) }, size = 36.dp) {
+                                        MochiLucideIcon("x", size = 16.dp, contentDescription = "从队列移除")
+                                    }
+                                },
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        if (ratingOpen) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                (1..5).forEach { star ->
+                    MochiIconButton(onClick = {
+                        onRate(star)
+                        ratingOpen = false
+                    }, size = 44.dp) {
+                        MochiLucideIcon("star", size = 22.dp, tint = Color.White, contentDescription = "$star 星")
                     }
                 }
             }
@@ -647,6 +678,7 @@ private fun LyricLineRow(
     translationSize: Float,
     contentWidth: Float,
     cascadeOffset: Float,
+    karaokeFill: Float = 0f,
     onClick: () -> Unit,
 ) {
     val distance = abs(index - focus)
@@ -725,7 +757,18 @@ private fun LyricLineRow(
                     lineHeight = (fontSize * 1.22f).sp,
                     textAlign = TextAlign.Start,
                 ),
-                color = Color.White.copy(alpha = opacity),
+                color = Color.White.copy(alpha = if (isFocus) 1f else opacity),
+                modifier = if (isFocus) {
+                    Modifier.drawWithContent {
+                        drawContent()
+                        drawRect(
+                            color = Color(0x66F3E6D4),
+                            size = androidx.compose.ui.geometry.Size(size.width * karaokeFill.coerceIn(0f, 1f), size.height),
+                        )
+                    }
+                } else {
+                    Modifier
+                },
             )
             if (!line.translation.isNullOrBlank()) {
                 Text(
@@ -973,6 +1016,12 @@ private fun LyricsStage(
                         translationSize = translationSize,
                         contentWidth = contentWidth,
                         cascadeOffset = cascade.value,
+                        karaokeFill = lyricLineProgress(
+                            lines,
+                            activeIndex,
+                            currentMs,
+                            (lines.lastOrNull()?.timeMs ?: currentMs) + 4_000L,
+                        ),
                         onClick = {
                             onSeekToLine(line)
                             scope.launch {

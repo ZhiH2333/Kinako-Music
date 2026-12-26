@@ -45,6 +45,9 @@ fun LibraryScreen(
     onSelectSong: (Int) -> Unit,
     onRequestPermission: () -> Unit,
     onRescan: () -> Unit,
+    onOpenArtists: () -> Unit = {},
+    onOpenFolders: () -> Unit = {},
+    onOpenPlaylists: () -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var favoritesOnly by rememberSaveable { mutableIntStateOf(0) }
@@ -103,6 +106,9 @@ fun LibraryScreen(
                         },
                     )
                 }
+                item { MochiChip(label = "艺人", selected = false, onClick = onOpenArtists) }
+                item { MochiChip(label = "文件夹", selected = false, onClick = onOpenFolders) }
+                item { MochiChip(label = "播放列表", selected = false, onClick = onOpenPlaylists) }
             }
         }
 
@@ -143,48 +149,47 @@ fun LibraryScreen(
                 }
             }
         } else {
-            item {
+            items(visibleSongs.size, key = { visibleSongs[it].second.id }) { index ->
+                val (originalIndex, song) = visibleSongs[index]
+                val current = originalIndex == player.index
                 MochiListSection {
-                    visibleSongs.forEach { (originalIndex, song) ->
-                        val current = originalIndex == player.index
-                        MochiListRow(
-                            title = song.title,
-                            subtitle = song.artist,
-                            selected = current,
-                            onClick = { onSelectSong(originalIndex) },
-                            leadingStyle = MochiListLeadingStyle.Tile,
-                            leadingSize = 40.dp,
-                            leading = {
-                                AlbumArtwork(
-                                    bitmap = bitmaps[song.id],
-                                    seedColor = Color(song.seedColorArgb),
-                                    cornerRadius = 8.dp,
-                                    iconSize = 16.dp,
-                                    modifier = Modifier.size(40.dp),
-                                )
-                            },
-                            trailing = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    if (player.isFavorite(song.id)) {
-                                        MochiLucideIcon(
-                                            name = "star",
-                                            size = 14.dp,
-                                            tint = colors.primary,
-                                            style = MochiIconStyle.Filled,
-                                        )
-                                    }
-                                    Text(
-                                        text = formatTime(song.durationSeconds),
-                                        style = styles.footnote,
-                                        color = if (current) colors.primary else colors.onSurfaceVariant,
+                    MochiListRow(
+                        title = song.title,
+                        subtitle = song.artist,
+                        selected = current,
+                        onClick = { onSelectSong(originalIndex) },
+                        leadingStyle = MochiListLeadingStyle.Tile,
+                        leadingSize = 40.dp,
+                        leading = {
+                            AlbumArtwork(
+                                bitmap = bitmaps[song.id],
+                                seedColor = Color(song.seedColorArgb),
+                                cornerRadius = 8.dp,
+                                iconSize = 16.dp,
+                                modifier = Modifier.size(40.dp),
+                            )
+                        },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (player.isFavorite(song.id)) {
+                                    MochiLucideIcon(
+                                        name = "star",
+                                        size = 14.dp,
+                                        tint = colors.primary,
+                                        style = MochiIconStyle.Filled,
                                     )
                                 }
-                            },
-                        )
-                    }
+                                Text(
+                                    text = formatTime(song.durationSeconds),
+                                    style = styles.footnote,
+                                    color = if (current) colors.primary else colors.onSurfaceVariant,
+                                )
+                            }
+                        },
+                    )
                 }
             }
         }
