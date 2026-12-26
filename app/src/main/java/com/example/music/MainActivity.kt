@@ -738,10 +738,16 @@ private fun MusicApp() {
                                     return@launch
                                 }
                                 val tracks = withContext(Dispatchers.IO) {
-                                    if (root.startsWith("smb://")) {
-                                        NasSources.scanSmb(root, nasUser, nasPassword, "nas")
-                                    } else {
-                                        NasSources.scanWebDav(root, nasUser, nasPassword, "nas")
+                                    when {
+                                        root.startsWith("smb://") -> NasSources.scanSmb(root, nasUser, nasPassword, "nas")
+                                        root.startsWith("ftp://") -> com.example.music.network.RemoteSources.scanFtp(root, nasUser, nasPassword, "ftp")
+                                        root.contains("/rest/") || root.contains("navidrome", true) || root.contains("subsonic", true) ->
+                                            com.example.music.network.RemoteSources.scanSubsonic(root, nasUser, nasPassword, "subsonic")
+                                        root.endsWith(".xml") || root.contains("rss", true) || root.contains("podcast", true) ->
+                                            com.example.music.network.RemoteSources.parsePodcast(root)
+                                        root.startsWith("http") && (root.contains(".m3u") || root.contains("stream") || root.contains("radio")) ->
+                                            listOf(com.example.music.network.RemoteSources.radioTrack(root, "网络电台"))
+                                        else -> NasSources.scanWebDav(root, nasUser, nasPassword, "nas")
                                     }
                                 }
                                 app.streamProxy.user = nasUser
@@ -887,7 +893,23 @@ private fun MusicApp() {
                                         onScanDlna = {
                                             scope.launch {
                                                 val found = withContext(Dispatchers.IO) { NasSources.discoverDlna() }
-                                                toast.show(if (found.isEmpty()) "没有发现 DLNA 设备" else "发现 ${found.size} 个 DLNA 设备")
+                                                if (found.isEmpty()) {
+                                                    toast.show("没有发现 DLNA 设备")
+                                                    return@launch
+                                                }
+                                                val tracks = withContext(Dispatchers.IO) { NasSources.browseDlna(found.first()) }
+                                                val count = repository.addRemoteLibrary("dlna", "DLNA", "dlna", found.first(), tracks)
+                                                library = repository.allSongs()
+                                                val renderers = withContext(Dispatchers.IO) { NasSources.discoverRenderers() }
+                                                val current = currentSong
+                                                if (settings.chromecast && renderers.isNotEmpty() && current.mediaUri.isNotBlank()) {
+                                                    val casted = withContext(Dispatchers.IO) {
+                                                        NasSources.castToRenderer(renderers.first(), current.mediaUri, current.title)
+                                                    }
+                                                    toast.show(if (casted) "已投送到 DLNA 渲染器" else "已加入 DLNA 曲库，$count 首")
+                                                } else {
+                                                    toast.show("已加入 DLNA 曲库，$count 首")
+                                                }
                                             }
                                         },
                                         onAddNas = { nasOpen = true },
