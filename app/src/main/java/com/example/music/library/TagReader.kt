@@ -55,6 +55,20 @@ object TagReader {
         true
     }.getOrDefault(false)
 
+    fun writeArtwork(path: String, bytes: ByteArray): Boolean = runCatching {
+        val file = File(path)
+        if (!file.exists() || !file.canWrite() || bytes.isEmpty()) return false
+        val audio = AudioFileIO.read(file)
+        val tag = audio.tagOrCreateAndSetDefault
+        val artwork = org.jaudiotagger.tag.images.ArtworkFactory.getNew()
+        artwork.binaryData = bytes
+        artwork.mimeType = "image/jpeg"
+        tag.deleteArtworkField()
+        tag.setField(artwork)
+        AudioFileIO.write(audio)
+        true
+    }.getOrDefault(false)
+
     private fun readWithJaudiotagger(file: File): AudioTags? = runCatching {
         if (!file.exists() || !file.canRead()) return null
         val audio = AudioFileIO.read(file)

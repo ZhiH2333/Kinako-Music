@@ -37,10 +37,12 @@ class LibraryRepository(context: Context) {
         onProgress: (ScanProgress) -> Unit,
     ): Int {
         val watermark = if (incremental) dao.scanState("local")?.lastModifiedWatermark ?: 0L else 0L
-        val scanned = LibraryScanner.scanMediaStore(appContext, watermark, enrichTags, onProgress)
+        val settings = com.example.music.data.SettingsStore(appContext).current()
+        val options = ScanOptions.from(settings.scanMinDurationSec, settings.hiddenFolders)
+        val scanned = LibraryScanner.scanMediaStore(appContext, watermark, enrichTags, onProgress, options)
         val existing = dao.tracksForLibrary("local").associateBy { it.id }
         dao.upsertTracks(scanned.map { ScanMerge.merge(existing[it.id], it) })
-        val mediaIds = LibraryScanner.listLocalIds(appContext).toSet()
+        val mediaIds = LibraryScanner.listLocalIds(appContext, options).toSet()
         val present = (mediaIds + scanned.map { it.id } + existing.keys.filter { id ->
             mediaIds.any { mediaId -> id == mediaId || id.startsWith("$mediaId-cue-") }
         }).distinct()
@@ -115,6 +117,19 @@ class LibraryRepository(context: Context) {
 
     suspend fun setLyrics(id: String, lyrics: String) = dao.setLyrics(id, lyrics)
 
+    suspend fun setLyricsOffset(id: String, offsetMs: Long) = dao.setLyricsOffset(id, offsetMs)
+
+    suspend fun setArtworkUri(id: String, artworkUri: String?) = dao.setArtworkUri(id, artworkUri)
+
+    suspend fun setReplayGainTrack(id: String, gain: Float) = dao.setReplayGainTrack(id, gain)
+
+    suspend fun relocate(id: String, uri: String, path: String, folder: String) = dao.relocate(id, uri, path, folder)
+
+    suspend fun tracksMissingReplayGain() = dao.tracksMissingReplayGain().map { it.toSong() }
+
+    suspend fun renamePlaylist(id: String, name: String) =
+        dao.renamePlaylist(id, name, System.currentTimeMillis())
+
     suspend fun updateTags(song: Song) {
         dao.updateTags(
             id = song.id,
@@ -145,6 +160,17 @@ class LibraryRepository(context: Context) {
                 ),
             )
         }
+    }
+
+    suspend fun writeCover(song: Song, bytes: ByteArray): Boolean {
+        val dir = File(appContext.filesDir, "covers").apply { mkdirs() }
+        val file = File(dir, "${song.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.jpg")
+        file.writeBytes(bytes)
+        dao.setArtworkUri(song.id, file.absolutePath)
+        if (song.path.isNotBlank()) {
+            TagReader.writeArtwork(song.path, bytes)
+        }
+        return true
     }
 
     suspend fun saveQueue(ids: List<String>) = dao.replaceQueue(ids)
