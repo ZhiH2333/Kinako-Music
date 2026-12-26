@@ -2,6 +2,7 @@ package com.example.music
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,7 @@ import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiLazyLargeTitleScaffold
+import ui.feice.mochi.effect.elastic.mochiPressDeform
 import ui.feice.mochi.theme.MochiTheme
 
 @Composable
@@ -112,7 +114,11 @@ fun AlbumsScreen(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { onOpenAlbum(album) },
+                                    .mochiPressDeform()
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { onOpenAlbum(album) },
                             ) {
                                 AlbumArtwork(
                                     bitmap = bmp,

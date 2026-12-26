@@ -2,6 +2,7 @@ package com.example.music
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,6 +29,7 @@ import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
+import ui.feice.mochi.effect.elastic.mochiPressDeform
 import ui.feice.mochi.navigation.mochiNavSource
 import ui.feice.mochi.theme.MochiTheme
 
@@ -120,7 +122,11 @@ fun MusicHomeScreen(
                                 Column(
                                     modifier = Modifier
                                         .width(132.dp)
-                                        .clickable { onOpenAlbum(album) },
+                                        .mochiPressDeform()
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { onOpenAlbum(album) },
                                 ) {
                                     AlbumArtwork(
                                         bitmap = cover,
@@ -155,7 +161,11 @@ fun MusicHomeScreen(
                                 Column(
                                     modifier = Modifier
                                         .width(132.dp)
-                                        .clickable { onPlaySong(song) },
+                                        .mochiPressDeform()
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { onPlaySong(song) },
                                 ) {
                                     AlbumArtwork(
                                         bitmap = bitmaps[song.id],

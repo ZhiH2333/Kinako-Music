@@ -1,5 +1,11 @@
 package com.example.music
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,21 +81,32 @@ fun SettingsScreen(
             })
         },
     ) {
-        when (current) {
-            SettingsPage.Home -> SettingsHome(
-                onOpen = { page = it.ordinal },
-            )
-            SettingsPage.Appearance -> AppearancePage(settings, onSettingsChange)
-            SettingsPage.Playback -> PlaybackPage(settings, onSettingsChange, onSleep, onSleepSongs, onScheduleAlarm, sleepRemainingMs)
-            SettingsPage.Audio -> AudioPage(settings, onSettingsChange, outputs, audioPath)
-            SettingsPage.Lyrics -> LyricsPage(settings, onSettingsChange, enrichedCount, totalCount, fetchingAll, onRefreshAllMetadata)
-            SettingsPage.Library -> LibraryPage(
-                scanning, totalCount, missingCount, duplicateCount,
-                onRescanLibrary, onAddFolder, onOpenBrowse, onOpenMissing, onOpenDuplicates, onBackup, onRestore, onOpenTools,
-            )
-            SettingsPage.Network -> NetworkPage(settings, onSettingsChange, onAddNas, onScanDlna)
-            SettingsPage.Privacy -> PrivacyPage(settings, onSettingsChange, onOpenStats, onTogglePin)
-            SettingsPage.About -> AboutPage()
+        AnimatedContent(
+            targetState = current,
+            transitionSpec = {
+                val forward = targetState.ordinal > initialState.ordinal
+                val enter = slideInHorizontally { if (forward) it / 6 else -it / 6 } + fadeIn()
+                val exit = slideOutHorizontally { if (forward) -it / 8 else it / 8 } + fadeOut()
+                enter togetherWith exit
+            },
+            label = "settingsPage",
+        ) { pageState ->
+            when (pageState) {
+                SettingsPage.Home -> SettingsHome(
+                    onOpen = { page = it.ordinal },
+                )
+                SettingsPage.Appearance -> AppearancePage(settings, onSettingsChange)
+                SettingsPage.Playback -> PlaybackPage(settings, onSettingsChange, onSleep, onSleepSongs, onScheduleAlarm, sleepRemainingMs)
+                SettingsPage.Audio -> AudioPage(settings, onSettingsChange, outputs, audioPath)
+                SettingsPage.Lyrics -> LyricsPage(settings, onSettingsChange, enrichedCount, totalCount, fetchingAll, onRefreshAllMetadata)
+                SettingsPage.Library -> LibraryPage(
+                    scanning, totalCount, missingCount, duplicateCount,
+                    onRescanLibrary, onAddFolder, onOpenBrowse, onOpenMissing, onOpenDuplicates, onBackup, onRestore, onOpenTools,
+                )
+                SettingsPage.Network -> NetworkPage(settings, onSettingsChange, onAddNas, onScanDlna)
+                SettingsPage.Privacy -> PrivacyPage(settings, onSettingsChange, onOpenStats, onTogglePin)
+                SettingsPage.About -> AboutPage()
+            }
         }
     }
 }
