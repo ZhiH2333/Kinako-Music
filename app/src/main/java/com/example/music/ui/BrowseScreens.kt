@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -13,6 +14,9 @@ import com.example.music.Song
 import com.example.music.analysis.ListenReport
 import com.example.music.buildArtists
 import com.example.music.buildFolders
+import com.example.music.buildGenres
+import com.example.music.buildLocalAlbums
+import com.example.music.buildYears
 import com.example.music.formatTime
 import com.example.music.library.SmartPlaylistKind
 import ui.feice.mochi.basic.Text
@@ -72,6 +76,8 @@ fun PlaylistsScreen(
     onBack: () -> Unit = {},
     onCreate: () -> Unit = {},
     onDelete: (String) -> Unit = {},
+    onRename: (String) -> Unit = {},
+    onImport: () -> Unit = {},
 ) {
     MochiCompactTitleScaffold(title = "播放列表", navigationIcon = { MochiBackButton(onClick = onBack) }) {
         MochiListSection(header = "智能列表") {
@@ -81,6 +87,7 @@ fun PlaylistsScreen(
         }
         MochiListSection(header = "我的列表") {
             MochiListRow(title = "新建播放列表", onClick = onCreate)
+            MochiListRow(title = "导入播放列表", onClick = onImport)
             if (playlists.isEmpty()) {
                 Text(
                     "还没有自建播放列表",
@@ -92,9 +99,70 @@ fun PlaylistsScreen(
                     MochiListRow(
                         title = name,
                         onClick = { onOpen(id) },
-                        trailing = {
-                            Text("删除", color = MochiTheme.colorScheme.primary, modifier = Modifier.padding(8.dp))
-                        },
+                    )
+                    MochiListRow(title = "重命名 $name", onClick = { onRename(id) })
+                    MochiListRow(title = "删除 $name", onClick = { onDelete(id) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GenreScreen(
+    songs: List<Song>,
+    onOpenGenre: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val genres = buildGenres(songs)
+    MochiCompactTitleScaffold(title = "流派", navigationIcon = { MochiBackButton(onClick = onBack) }) {
+        MochiListSection {
+            genres.forEach { (name, count) ->
+                MochiListRow(title = name, value = "$count", onClick = { onOpenGenre(name) })
+            }
+        }
+    }
+}
+
+@Composable
+fun YearScreen(
+    songs: List<Song>,
+    onOpenYear: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val years = buildYears(songs)
+    MochiCompactTitleScaffold(title = "年份", navigationIcon = { MochiBackButton(onClick = onBack) }) {
+        MochiListSection {
+            years.forEach { (name, count) ->
+                MochiListRow(title = name, value = "$count", onClick = { onOpenYear(name) })
+            }
+        }
+    }
+}
+
+@Composable
+fun ArtistDetailScreen(
+    artist: String,
+    songs: List<Song>,
+    onPlay: (Song) -> Unit,
+    onPlayAll: (List<Song>) -> Unit,
+    onShuffle: (List<Song>) -> Unit,
+    onBack: () -> Unit,
+) {
+    val albums = buildLocalAlbums(songs)
+    MochiCompactTitleScaffold(title = artist, navigationIcon = { MochiBackButton(onClick = onBack) }) {
+        MochiListSection {
+            MochiListRow(title = "播放全部", onClick = { onPlayAll(songs) })
+            MochiListRow(title = "随机播放", onClick = { onShuffle(songs) })
+        }
+        albums.forEach { album ->
+            MochiListSection(header = album.title) {
+                album.tracks.forEach { song ->
+                    MochiListRow(
+                        title = song.title,
+                        subtitle = song.artist,
+                        value = formatTime(song.durationSeconds),
+                        onClick = { onPlay(song) },
                     )
                 }
             }
@@ -108,8 +176,17 @@ fun SongCollectionScreen(
     songs: List<Song>,
     onPlay: (Song) -> Unit,
     onBack: () -> Unit,
+    onPlayAll: (List<Song>) -> Unit = {},
+    onShuffle: (List<Song>) -> Unit = {},
+    onRelocate: ((Song) -> Unit)? = null,
 ) {
     MochiCompactTitleScaffold(title = title, navigationIcon = { MochiBackButton(onClick = onBack) }) {
+        if (songs.isNotEmpty()) {
+            MochiListSection {
+                MochiListRow(title = "播放全部", onClick = { onPlayAll(songs) })
+                MochiListRow(title = "随机播放", onClick = { onShuffle(songs) })
+            }
+        }
         MochiListSection {
             songs.forEach { song ->
                 MochiListRow(
@@ -117,6 +194,19 @@ fun SongCollectionScreen(
                     subtitle = song.artist,
                     value = formatTime(song.durationSeconds),
                     onClick = { onPlay(song) },
+                    trailing = if (onRelocate != null) {
+                        {
+                            Text(
+                                "定位",
+                                color = MochiTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(8.dp)
+                                    .clickable { onRelocate(song) },
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
         }

@@ -160,6 +160,7 @@ fun AlbumDetailSheet(
     album: Album?,
     bitmaps: Map<String, Bitmap>,
     onPlayTrack: (Song, List<Song>) -> Unit,
+    onShuffle: (List<Song>) -> Unit = {},
 ) {
     MochiSheet(state = state) {
         val current = album ?: return@MochiSheet
@@ -224,7 +225,16 @@ fun AlbumDetailSheet(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("播放此专辑")
+                        Text("播放全部")
+                    }
+                    MochiButton(
+                        onClick = {
+                            onShuffle(tracks)
+                            state.hide()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("随机播放")
                     }
                 }
             }
