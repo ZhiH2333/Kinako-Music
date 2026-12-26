@@ -56,6 +56,9 @@ fun LibraryScreen(
     onOpenPlaylists: () -> Unit = {},
     onOpenGenres: () -> Unit = {},
     onOpenYears: () -> Unit = {},
+    onOpenAlbums: () -> Unit = {},
+    onOpenRecent: () -> Unit = {},
+    onOpenSongs: () -> Unit = {},
     onPlayNext: (Song) -> Unit = {},
     onAppend: (Song) -> Unit = {},
     onAddToPlaylist: (Song) -> Unit = {},
@@ -105,6 +108,18 @@ fun LibraryScreen(
         },
     ) {
         item {
+            MochiListSection(header = "资料库") {
+                MochiListRow(title = "播放列表", chevron = true, onClick = onOpenPlaylists)
+                MochiListRow(title = "艺人", chevron = true, onClick = onOpenArtists)
+                MochiListRow(title = "专辑", chevron = true, onClick = onOpenAlbums)
+                MochiListRow(title = "歌曲", chevron = true, onClick = onOpenSongs)
+                MochiListRow(title = "最近添加", chevron = true, onClick = onOpenRecent)
+                MochiListRow(title = "文件夹", chevron = true, onClick = onOpenFolders)
+                MochiListRow(title = "流派", chevron = true, onClick = onOpenGenres)
+                MochiListRow(title = "年份", chevron = true, onClick = onOpenYears)
+            }
+        }
+        item {
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -120,11 +135,6 @@ fun LibraryScreen(
                         leadingIcon = { MochiLucideIcon("star", size = 14.dp, style = MochiIconStyle.Filled) },
                     )
                 }
-                item { MochiChip(label = "艺人", selected = false, onClick = onOpenArtists) }
-                item { MochiChip(label = "文件夹", selected = false, onClick = onOpenFolders) }
-                item { MochiChip(label = "播放列表", selected = false, onClick = onOpenPlaylists) }
-                item { MochiChip(label = "流派", selected = false, onClick = onOpenGenres) }
-                item { MochiChip(label = "年份", selected = false, onClick = onOpenYears) }
                 LibrarySort.entries.forEach { option ->
                     item {
                         MochiChip(
@@ -194,11 +204,11 @@ fun LibraryScreen(
                 }
             }
         } else {
-            items(visibleSongs.size, key = { visibleSongs[it].id }) { index ->
-                val song = visibleSongs[index]
+            item {
+                MochiListSection(header = "歌曲") {
+                    visibleSongs.forEach { song ->
                 val current = song.id == player.currentTrackId
                 val checked = song.id in selectedIds
-                MochiListSection {
                     MochiContextMenu(
                         items = persistentListOf(
                             MochiItem("播放", icon = { tint -> MochiLucideIcon("play", tint = tint) }),
@@ -267,6 +277,7 @@ fun LibraryScreen(
                                 }
                             },
                         )
+                    }
                     }
                 }
             }
