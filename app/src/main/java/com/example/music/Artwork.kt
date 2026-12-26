@@ -238,7 +238,7 @@ fun WavyPlayerSlider(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(28.dp)
             .semantics {
                 progressBarRangeInfo = ProgressBarRangeInfo(cleanValue, 0f..1f)
                 setProgress { target ->
@@ -269,8 +269,8 @@ fun WavyPlayerSlider(
                 )
             },
     ) {
-        val strokePx = 3.5.dp.toPx()
-        val ampPx = 3.2.dp.toPx() * waveScale
+        val strokePx = 2.4.dp.toPx()
+        val ampPx = 1.6.dp.toPx() * waveScale
         val wavelengthPx = 24.dp.toPx()
         val thumbW = (if (dragging) 5.dp else 4.dp).toPx()
         val thumbH = 20.dp.toPx() * thumbHeightScale

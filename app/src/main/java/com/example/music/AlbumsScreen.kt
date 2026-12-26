@@ -155,6 +155,69 @@ fun AlbumsScreen(
 }
 
 @Composable
+fun AlbumDetailScreen(
+    album: Album,
+    bitmaps: Map<String, Bitmap>,
+    onPlayTrack: (Song, List<Song>) -> Unit,
+    onShuffle: (List<Song>) -> Unit,
+    onBack: () -> Unit,
+) {
+    val tracks = album.tracks
+    val bmp = tracks.firstNotNullOfOrNull { bitmaps[it.id] } ?: album.artworkUrl?.let { bitmaps[it] }
+    val colors = MochiTheme.colorScheme
+    val styles = MochiTheme.textStyles
+    ui.feice.mochi.navigation.MochiCompactTitleScaffold(
+        title = album.title,
+        navigationIcon = { ui.feice.mochi.navigation.MochiBackButton(onClick = onBack) },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AlbumArtwork(
+                bitmap = bmp,
+                seedColor = Color(album.seedColorArgb),
+                cornerRadius = 22.dp,
+                iconSize = 56.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.72f)
+                    .aspectRatio(1f),
+            )
+            Text(album.artist, style = styles.titleMedium, color = colors.onSurfaceVariant)
+            if (album.year.isNotBlank() || album.genre.isNotBlank()) {
+                Text(
+                    listOf(album.genre, album.year).filter { it.isNotBlank() }.joinToString(" · "),
+                    style = styles.footnote,
+                    color = colors.outline,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MochiButton(onClick = { tracks.firstOrNull()?.let { onPlayTrack(it, tracks) } }) {
+                    Text("播放")
+                }
+                MochiButton(onClick = { onShuffle(tracks) }) {
+                    Text("随机播放")
+                }
+            }
+        }
+        MochiListSection(header = "曲目") {
+            tracks.forEachIndexed { idx, track ->
+                MochiListRow(
+                    title = track.title,
+                    subtitle = track.artist,
+                    value = formatTime(track.durationSeconds),
+                    onClick = { onPlayTrack(track, tracks) },
+                    leading = {
+                        Text((idx + 1).toString(), style = styles.footnote, color = colors.outline)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun AlbumDetailSheet(
     state: MochiSheetState,
     album: Album?,
