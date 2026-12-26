@@ -9,20 +9,20 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiSlider
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.navigation.MochiCompactTitleScaffold
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
 
 @Composable
@@ -42,8 +42,11 @@ fun PlayerScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
-                modifier = Modifier.widthIn(max = 300.dp).fillMaxWidth(0.9f)
-                    .aspectRatio(1f).background(colors.surfaceContainer, RoundedCornerShape(16.dp)),
+                modifier = Modifier
+                    .widthIn(max = 300.dp)
+                    .fillMaxWidth(0.9f)
+                    .aspectRatio(1f)
+                    .background(colors.surfaceContainer, MochiRoundedRectangle(16.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 MochiLucideIcon("disc-3", size = 84.dp, tint = colors.outline)
@@ -71,9 +74,13 @@ fun PlayerScreen(
                 MochiIconButton(onClick = onPrevious) {
                     MochiLucideIcon("skip-back", contentDescription = "上一首")
                 }
-                MochiButton(onClick = onToggle, minHeight = 56.dp) {
-                    MochiLucideIcon(if (state.isPlaying) "pause" else "play", style = MochiIconStyle.Filled)
-                    Text(if (state.isPlaying) "暂停" else "播放", modifier = Modifier.padding(start = 8.dp))
+                MochiIconButton(onClick = onToggle, style = MochiButtonStyle.Filled, size = 64.dp) {
+                    MochiLucideIcon(
+                        name = if (state.isPlaying) "pause" else "play",
+                        style = MochiIconStyle.Filled,
+                        size = 28.dp,
+                        contentDescription = if (state.isPlaying) "暂停" else "播放歌曲",
+                    )
                 }
                 MochiIconButton(onClick = onNext) {
                     MochiLucideIcon("skip-forward", contentDescription = "下一首")

@@ -12,7 +12,7 @@ import ui.feice.mochi.theme.MochiTheme
 @Composable
 fun LibraryScreen(currentIndex: Int, onSelect: (Int) -> Unit) {
     MochiLargeTitleScaffold(title = "音乐") {
-        MochiListSection(header = "NCS · ${songs.size} 首歌曲") {
+        MochiListSection(header = "NCS 精选") {
             songs.forEachIndexed { index, song ->
                 val current = index == currentIndex
                 MochiListRow(
