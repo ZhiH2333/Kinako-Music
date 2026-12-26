@@ -8,13 +8,16 @@ import org.junit.Test
 
 class LyricsPresentationTest {
     @Test
-    fun compactMetricsMatchAudunePhoneStage() {
-        assertEquals(24f, LyricsPresentation.activeFontSize(320f), 0.01f)
-        assertEquals(24.8f, LyricsPresentation.activeFontSize(400f), 0.01f)
-        assertEquals(40f, LyricsPresentation.activeFontSize(800f), 0.01f)
-        assertEquals(14f, LyricsPresentation.translationFontSize(24f), 0.01f)
-        assertEquals(12f, LyricsPresentation.rowGap(24f), 0.01f)
-        assertEquals(0.34f, LyricsPresentation.FocusFraction, 0.0001f)
+    fun phoneMetricsFollowMeasuredAppleMusicLayout() {
+        assertEquals(26f, LyricsPresentation.activeFontSize(320f), 0.01f)
+        assertEquals(28.08f, LyricsPresentation.activeFontSize(390f), 0.01f)
+        assertEquals(32f, LyricsPresentation.activeFontSize(500f), 0.01f)
+        assertEquals(14.04f, LyricsPresentation.translationFontSize(28.08f), 0.01f)
+        assertEquals(20.22f, LyricsPresentation.rowGap(28.08f), 0.02f)
+        assertEquals(24f, LyricsPresentation.LeadingInsetDp, 0.01f)
+        assertEquals(0.32f, LyricsPresentation.FocusFraction, 0.0001f)
+        assertEquals(5_000L, LyricsPresentation.ChromeHideDelayMs)
+        assertEquals(480L, LyricsPresentation.ChromeShowDelayMs)
     }
 
     @Test
@@ -48,8 +51,8 @@ class LyricsPresentationTest {
     fun manualBrowsingKeepsCurrentLineBrightAndOthersHalfVisible() {
         assertEquals(1.0, LyricsPresentation.rowOpacity(0, true, false, manualMode = true), 0.0001)
         assertEquals(0.52, LyricsPresentation.rowOpacity(2, true, false, manualMode = true), 0.0001)
-        assertEquals(1.05, LyricsPresentation.rowScale(isFocused = true), 0.0001)
-        assertEquals(0.955, LyricsPresentation.rowScale(isFocused = false), 0.0001)
+        assertEquals(1.06, LyricsPresentation.rowScale(isFocused = true), 0.0001)
+        assertEquals(0.96, LyricsPresentation.rowScale(isFocused = false), 0.0001)
         assertEquals(1.0, LyricsPresentation.rowScale(isFocused = true, manualMode = true), 0.0001)
         assertEquals(0.72, LyricsPresentation.translationOpacity(1.0, isFocused = true, isWaiting = false, manualMode = false), 0.0001)
         assertEquals(0.4592, LyricsPresentation.translationOpacity(0.82, isFocused = true, isWaiting = true, manualMode = false), 0.0001)

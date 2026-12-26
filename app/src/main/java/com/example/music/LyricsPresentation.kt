@@ -4,35 +4,35 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Lyric stage presentation copied from Audune's fullscreen lyrics timing.
- * Compact phone metrics, opacity, blur, scale, and stagger stay identical to that stage.
+ * Phone lyric stage metrics measured from Apple Music on iPhone, with a slightly
+ * tighter block gap and a livelier focus spring.
  */
 object LyricsPresentation {
     const val ManualBrowsingDim = 0.52
-    const val FocusScale = 1.05
-    const val RestScale = 0.955
-    const val FocusFraction = 0.34f
+    const val FocusScale = 1.06
+    const val RestScale = 0.96
+    const val FocusFraction = 0.32f
     const val ManualResumeMs = 3_500L
     const val SeekResumeMs = 220L
     const val InterludeGapMs = 3_000L
-    const val PillHorizontalInsetDp = 16f
-    const val PillVerticalInsetDp = 10f
+    const val LeadingInsetDp = 24f
+    const val ChromeHideDelayMs = 5_000L
+    const val ChromeShowDelayMs = 480L
+    const val FocusSpringDamping = 0.68f
+    const val FocusSpringStiffness = 186f
 
     fun activeFontSize(windowWidthDp: Float): Float =
-        (windowWidthDp * 0.062f).coerceIn(24f, 40f)
+        (windowWidthDp * 0.072f).coerceIn(26f, 32f)
 
     fun translationFontSize(activeFontSize: Float): Float =
-        (activeFontSize * 0.46f).coerceIn(14f, 22f)
+        (activeFontSize * 0.50f).coerceIn(14f, 18f)
 
-    fun rowGap(activeFontSize: Float): Float = max(12f, activeFontSize * 0.40f)
+    fun rowGap(activeFontSize: Float): Float = max(16f, activeFontSize * 0.72f)
 
-    fun effectiveRowGap(activeFontSize: Float): Float =
-        max(8f, rowGap(activeFontSize) - PillVerticalInsetDp)
+    fun effectiveRowGap(activeFontSize: Float): Float = rowGap(activeFontSize)
 
-    fun contentWidth(stageWidthDp: Float): Float {
-        val pillHInset = PillHorizontalInsetDp
-        return min(max(180f, stageWidthDp * 0.88f - pillHInset), 720f)
-    }
+    fun contentWidth(stageWidthDp: Float): Float =
+        max(180f, stageWidthDp - 8f)
 
     fun manualBrowsingOpacity(isFocused: Boolean): Double = if (isFocused) 1.0 else ManualBrowsingDim
 
