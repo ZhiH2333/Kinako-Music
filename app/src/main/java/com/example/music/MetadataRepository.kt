@@ -27,6 +27,13 @@ enum class LyricsSource(val label: String) {
     OfflineFallback("纯音乐 / 离线"),
 }
 
+fun lyricsSourceMenuLabel(source: LyricsSource): String = when (source) {
+    LyricsSource.None -> "歌词来源：未加载"
+    LyricsSource.Searching -> "歌词来源：搜寻中"
+    LyricsSource.Missing, LyricsSource.OfflineFallback -> "未找到歌词"
+    else -> "歌词来源：${source.label}"
+}
+
 data class SongEnrichment(
     val album: String? = null,
     val year: String? = null,

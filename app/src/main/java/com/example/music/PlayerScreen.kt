@@ -76,10 +76,6 @@ import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.theme.MochiTheme
 
 private val VisualModeLabels = persistentListOf("封面", "歌词")
-private val PlayerMenuItems = persistentListOf(
-    MochiItem("查看歌词"),
-    MochiItem("重新搜寻歌词"),
-)
 
 @Composable
 fun PlayerScreen(
@@ -106,6 +102,13 @@ fun PlayerScreen(
     val styles = MochiTheme.textStyles
     val queueSheet = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     var menuOpen by remember { mutableStateOf(false) }
+    val menuItems = remember(enrichment.lyricsSource) {
+        persistentListOf(
+            MochiItem(lyricsSourceMenuLabel(enrichment.lyricsSource)),
+            MochiItem("查看歌词", divider = true),
+            MochiItem("重新搜寻歌词"),
+        )
+    }
 
     val durationMs = song.durationSeconds * 1000L
     val currentSeconds = (song.durationSeconds * state.progress).toInt()
@@ -168,12 +171,12 @@ fun PlayerScreen(
                 MochiIconDropdown(
                     expanded = menuOpen,
                     onExpandedChange = { menuOpen = it },
-                    items = PlayerMenuItems,
+                    items = menuItems,
                     onItemClick = { index ->
                         menuOpen = false
                         when (index) {
-                            0 -> onVisualModeChange(PlayerVisualMode.Lyrics)
-                            1 -> onRefetchMetadata()
+                            1 -> onVisualModeChange(PlayerVisualMode.Lyrics)
+                            2 -> onRefetchMetadata()
                         }
                     },
                     size = 44.dp,
@@ -254,7 +257,6 @@ fun PlayerScreen(
                         LyricsStage(
                             lines = lyrics,
                             activeIndex = activeLineIdx,
-                            source = enrichment.lyricsSource,
                             searching = enrichment.lyricsSource == LyricsSource.Searching,
                             onRetry = onRefetchMetadata,
                             onSeekToLine = { line ->
@@ -316,11 +318,7 @@ fun PlayerScreen(
                     color = Color.White.copy(alpha = 0.78f),
                 )
                 Text(
-                    text = if (visualMode == PlayerVisualMode.Lyrics) {
-                        enrichment.lyricsSource.label
-                    } else {
-                        enrichment.album ?: song.album
-                    },
+                    text = enrichment.album ?: song.album,
                     style = styles.footnote,
                     color = Color.White.copy(alpha = 0.7f),
                     maxLines = 1,
@@ -514,7 +512,6 @@ private fun Modifier.graphicsLayerScale(scale: Float): Modifier =
 private fun LyricsStage(
     lines: List<LyricLine>,
     activeIndex: Int,
-    source: LyricsSource,
     searching: Boolean,
     onRetry: () -> Unit,
     onSeekToLine: (LyricLine) -> Unit,
@@ -560,12 +557,6 @@ private fun LyricsStage(
                     Text("正在搜寻歌词", style = MochiTheme.textStyles.body, color = Color.White)
                 } else {
                     Text("没有找到歌词", style = MochiTheme.textStyles.titleMedium, color = Color.White)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = source.label,
-                        style = MochiTheme.textStyles.footnote,
-                        color = Color.White.copy(alpha = 0.7f),
-                    )
                     Spacer(Modifier.height(16.dp))
                     MochiButton(onClick = onRetry) { Text("重新搜寻歌词") }
                 }
@@ -603,14 +594,6 @@ private fun LyricsStage(
                             )
                         }
                     }
-                }
-                item(key = "lyrics-source") {
-                    Text(
-                        text = source.label,
-                        style = MochiTheme.textStyles.footnote,
-                        color = Color.White.copy(alpha = 0.5f),
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
                 }
             }
         }
