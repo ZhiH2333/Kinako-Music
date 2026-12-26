@@ -2,6 +2,8 @@ package com.example.music
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -56,12 +58,12 @@ class PlayerStateTest {
     }
 
     @Test
-    fun lrcParserHandlesTimestampsAndActiveLineLookup() {
+    fun lrcParserHandlesTimestampsSweepAndInterludes() {
         val sample = """
             [ar:Janji]
             [00:12.50] I'm walking alone
-            [00:25.00][01:05.125] We are the heroes tonight
             [00:18.0] The streets are empty
+            [00:32.00][01:05.125] We are the heroes tonight
         """.trimIndent()
 
         val parsed = parseLrc(sample)
@@ -69,12 +71,23 @@ class PlayerStateTest {
         assertEquals(12_500L, parsed[0].timeMs)
         assertEquals("I'm walking alone", parsed[0].text)
         assertEquals(18_000L, parsed[1].timeMs)
-        assertEquals(25_000L, parsed[2].timeMs)
+        assertEquals(32_000L, parsed[2].timeMs)
         assertEquals(65_125L, parsed[3].timeMs)
 
-        assertEquals(0, activeLyricIndex(parsed, 5_000L))
+        assertEquals(-1, activeLyricIndex(parsed, 5_000L))
         assertEquals(1, activeLyricIndex(parsed, 20_000L))
         assertEquals(3, activeLyricIndex(parsed, 70_000L))
         assertEquals(-1, activeLyricIndex(emptyList(), 0L))
+
+        val sweep = lyricLineProgress(parsed, activeIndex = 0, currentMs = 15_250L, durationMs = 200_000L)
+        assertEquals(0.5f, sweep, 0.01f)
+
+        val introDots = interludeProgress(parsed, activeIndex = -1, currentMs = 6_250L)
+        assertNotNull(introDots)
+        assertEquals(0.5f, introDots!!, 0.01f)
+
+        val bridgeDots = interludeProgress(parsed, activeIndex = 1, currentMs = 26_000L)
+        assertNotNull(bridgeDots)
+        assertNull(interludeProgress(parsed, activeIndex = 0, currentMs = 14_000L))
     }
 }
