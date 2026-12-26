@@ -34,6 +34,22 @@ fun lyricsSourceMenuLabel(source: LyricsSource): String = when (source) {
     else -> "歌词来源：${source.label}"
 }
 
+fun lyricsResolved(source: LyricsSource): Boolean =
+    source != LyricsSource.None && source != LyricsSource.Searching
+
+fun preferLocalLyrics(
+    local: List<LyricLine>,
+    cached: Pair<List<LyricLine>, LyricsSource>?,
+): Pair<List<LyricLine>, LyricsSource>? {
+    if (local.isNotEmpty()) return local to LyricsSource.Local
+    val usable = cached?.takeIf { (lines, source) ->
+        lines.isNotEmpty() && lyricsResolved(source) &&
+            source != LyricsSource.Missing &&
+            source != LyricsSource.OfflineFallback
+    }
+    return usable
+}
+
 data class SongEnrichment(
     val album: String? = null,
     val year: String? = null,
@@ -61,16 +77,12 @@ object MetadataRepository {
         localLyrics: List<LyricLine> = emptyList(),
     ): Pair<List<LyricLine>, LyricsSource> =
         withContext(Dispatchers.IO) {
-            if (localLyrics.isNotEmpty()) {
-                writeCachedLyrics(song.id, localLyrics, LyricsSource.Local)
-                return@withContext localLyrics to LyricsSource.Local
-            }
-            if (!forceRefresh) {
-                readCachedLyrics(song.id)?.let { cached ->
-                    if (cached.second != LyricsSource.OfflineFallback && cached.second != LyricsSource.Missing) {
-                        return@withContext cached
-                    }
+            val cached = if (forceRefresh) null else readCachedLyrics(song.id)
+            preferLocalLyrics(localLyrics, cached)?.let { ready ->
+                if (localLyrics.isNotEmpty()) {
+                    writeCachedLyrics(song.id, localLyrics, LyricsSource.Local)
                 }
+                return@withContext ready
             }
 
             val track = encode(song.title)
@@ -404,6 +416,8 @@ object MetadataRepository {
         val safe = songId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         return File(File(root, "lyrics"), "$safe.json")
     }
+
+    fun cachedLyrics(songId: String): Pair<List<LyricLine>, LyricsSource>? = readCachedLyrics(songId)
 
     private fun readCachedLyrics(songId: String): Pair<List<LyricLine>, LyricsSource>? {
         val file = lyricsCacheFile(songId) ?: return null
