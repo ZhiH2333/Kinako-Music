@@ -27,6 +27,24 @@ enum class ThemeMode(val label: String) {
     System("跟随系统"),
 }
 
+enum class LibrarySort(val label: String) {
+    Title("标题"),
+    Artist("艺人"),
+    Album("专辑"),
+    DateAdded("添加时间"),
+    Duration("时长"),
+    PlayCount("播放次数"),
+}
+
+enum class EqPreset(val label: String, val bands: String) {
+    Flat("平坦", "0,0,0,0,0"),
+    Pop("流行", "2,4,1,-1,2"),
+    Rock("摇滚", "5,3,-1,3,4"),
+    Vocal("人声", "-2,1,4,3,0"),
+    Bass("低音", "6,4,1,0,-1"),
+    Custom("自定义", ""),
+}
+
 data class AppSettings(
     val dynamicAlbumColor: Boolean = true,
     val pureBlackDark: Boolean = false,
@@ -61,6 +79,11 @@ data class AppSettings(
     val dspOrder: String = "replaygain,eq,channel,volume",
     val preferredDeviceId: Int = -1,
     val resumeOnStart: Boolean = true,
+    val librarySort: LibrarySort = LibrarySort.Title,
+    val scanMinDurationSec: Int = 1,
+    val hiddenFolders: String = "",
+    val lockScreenLyrics: Boolean = false,
+    val eqPreset: EqPreset = EqPreset.Flat,
 ) : Serializable
 
 data class PlayerState(

@@ -26,6 +26,8 @@ private val PaletteLabels = persistentListOf("灵动", "鲜明", "克制")
 private val DefaultModeLabels = persistentListOf("封面", "歌词")
 private val ThemeLabels = persistentListOf("深色", "浅色", "跟随系统")
 private val ChannelLabels = persistentListOf("立体声", "单声道")
+private val EqPresetLabels = persistentListOf("平坦", "流行", "摇滚", "人声", "低音", "自定义")
+private val ScanDurationLabels = persistentListOf("1 秒", "15 秒", "30 秒", "60 秒")
 
 private enum class SettingsPage { Home, Appearance, Playback, Audio, Lyrics, Library, Network, Privacy, About }
 
@@ -58,6 +60,7 @@ fun SettingsScreen(
     onScheduleAlarm: () -> Unit = {},
     onOpenMissing: () -> Unit = {},
     onOpenDuplicates: () -> Unit = {},
+    onScanLoudness: () -> Unit = {},
     sleepRemainingMs: Long = 0L,
 ) {
     var page by rememberSaveable { mutableIntStateOf(SettingsPage.Home.ordinal) }
@@ -97,9 +100,10 @@ fun SettingsScreen(
                 )
                 SettingsPage.Appearance -> AppearancePage(settings, onSettingsChange)
                 SettingsPage.Playback -> PlaybackPage(settings, onSettingsChange, onSleep, onSleepSongs, onScheduleAlarm, sleepRemainingMs)
-                SettingsPage.Audio -> AudioPage(settings, onSettingsChange, outputs, audioPath)
+                SettingsPage.Audio -> AudioPage(settings, onSettingsChange, outputs, audioPath, onScanLoudness)
                 SettingsPage.Lyrics -> LyricsPage(settings, onSettingsChange, enrichedCount, totalCount, fetchingAll, onRefreshAllMetadata)
                 SettingsPage.Library -> LibraryPage(
+                    settings, onSettingsChange,
                     scanning, totalCount, missingCount, duplicateCount,
                     onRescanLibrary, onAddFolder, onOpenBrowse, onOpenMissing, onOpenDuplicates, onBackup, onRestore, onOpenTools,
                 )
@@ -228,15 +232,32 @@ private fun AudioPage(
     onSettingsChange: (AppSettings) -> Unit,
     outputs: List<OutputDevice>,
     audioPath: AudioPathInfo?,
+    onScanLoudness: () -> Unit,
 ) {
     MochiListSection(header = "处理", footer = "手机扬声器经过系统混音，不能视为 bit-perfect。") {
         MochiListRow(
             title = "ReplayGain",
             trailing = { MochiSwitch(checked = settings.replayGain, onCheckedChange = { onSettingsChange(settings.copy(replayGain = it)) } ) },
         )
+        MochiListRow(title = "扫描缺失响度", subtitle = "为没有 ReplayGain 的曲目估算增益", onClick = onScanLoudness)
         MochiListRow(
             title = "均衡器",
             trailing = { MochiSwitch(checked = settings.equalizerEnabled, onCheckedChange = { onSettingsChange(settings.copy(equalizerEnabled = it)) } ) },
+        )
+        MochiListPickerRow(
+            title = "均衡器预设",
+            options = EqPresetLabels,
+            selectedIndex = settings.eqPreset.ordinal.coerceIn(0, EqPresetLabels.lastIndex),
+            onSelect = { index ->
+                val preset = EqPreset.entries[index]
+                onSettingsChange(
+                    settings.copy(
+                        eqPreset = preset,
+                        equalizerEnabled = preset != EqPreset.Flat,
+                        eqBands = if (preset == EqPreset.Custom) settings.eqBands else preset.bands,
+                    ),
+                )
+            },
         )
         val bands = settings.eqBands.split(',').map { it.trim().toFloatOrNull() ?: 0f }
         bands.forEachIndexed { index, level ->
@@ -321,6 +342,10 @@ private fun LyricsPage(
             title = "悬浮歌词",
             trailing = { MochiSwitch(checked = settings.floatingLyrics, onCheckedChange = { onSettingsChange(settings.copy(floatingLyrics = it)) } ) },
         )
+        MochiListRow(
+            title = "锁屏歌词",
+            trailing = { MochiSwitch(checked = settings.lockScreenLyrics, onCheckedChange = { onSettingsChange(settings.copy(lockScreenLyrics = it)) } ) },
+        )
         MochiListSliderRow(
             value = ((settings.lyricsOffsetMs + 2_000L) / 4_000f).coerceIn(0f, 1f),
             onValueChange = { onSettingsChange(settings.copy(lyricsOffsetMs = (it * 4_000f).toLong() - 2_000L)) },
@@ -333,6 +358,8 @@ private fun LyricsPage(
 
 @Composable
 private fun LibraryPage(
+    settings: AppSettings,
+    onSettingsChange: (AppSettings) -> Unit,
     scanning: Boolean,
     totalCount: Int,
     missingCount: Int,
@@ -346,6 +373,12 @@ private fun LibraryPage(
     onRestore: () -> Unit,
     onOpenTools: () -> Unit,
 ) {
+    val durationIndex = when (settings.scanMinDurationSec) {
+        15 -> 1
+        30 -> 2
+        60 -> 3
+        else -> 0
+    }
     MochiListSection {
         MochiListRow(
             title = "重新扫描",
@@ -360,6 +393,22 @@ private fun LibraryPage(
         MochiListRow(title = "备份曲库数据库", onClick = onBackup)
         MochiListRow(title = "恢复曲库数据库", onClick = onRestore)
         MochiListRow(title = "文件整理工具", chevron = true, onClick = onOpenTools)
+    }
+    MochiListSection(header = "扫描过滤", footer = "隐藏文件夹每行一个路径。改完后重新扫描生效。") {
+        MochiListPickerRow(
+            title = "最短时长",
+            options = ScanDurationLabels,
+            selectedIndex = durationIndex,
+            onSelect = { index ->
+                val seconds = listOf(1, 15, 30, 60)[index]
+                onSettingsChange(settings.copy(scanMinDurationSec = seconds))
+            },
+        )
+        ui.feice.mochi.basic.MochiListTextFieldRow(
+            value = settings.hiddenFolders,
+            onValueChange = { onSettingsChange(settings.copy(hiddenFolders = it)) },
+            label = "隐藏文件夹",
+        )
     }
 }
 

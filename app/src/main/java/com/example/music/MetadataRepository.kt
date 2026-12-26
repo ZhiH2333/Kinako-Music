@@ -119,6 +119,84 @@ object MetadataRepository {
             emptyList<LyricLine>() to LyricsSource.Missing
         }
 
+    suspend fun searchLyricCandidates(song: Song): List<com.example.music.lyrics.LyricCandidate> =
+        withContext(Dispatchers.IO) {
+            val found = mutableListOf<com.example.music.lyrics.LyricCandidate>()
+            val track = encode(song.title)
+            val artist = encode(song.primaryArtist)
+            val lrcBody = httpGet("https://lrclib.net/api/search?track_name=$track&artist_name=$artist")
+                ?: httpGet("https://lrclib.net/api/search?q=${encode("${song.title} ${song.primaryArtist}")}")
+            if (lrcBody != null) {
+                runCatching {
+                    val array = JSONArray(lrcBody)
+                    for (i in 0 until array.length()) {
+                        val item = array.optJSONObject(i) ?: continue
+                        val title = item.optString("trackName")
+                        val itemArtist = item.optString("artistName")
+                        if (title.isNotBlank() && !titleMatches(song.title, title)) continue
+                        if (itemArtist.isNotBlank() && !artistMatches(song.primaryArtist, itemArtist)) continue
+                        val synced = item.optString("syncedLyrics")
+                        val plain = item.optString("plainLyrics")
+                        val raw = when {
+                            synced.isNotBlank() && synced != "null" -> synced
+                            plain.isNotBlank() && plain != "null" -> plain
+                            else -> continue
+                        }
+                        val lines = parseLrc(raw).ifEmpty { parsePlainLyrics(raw, song.durationSeconds) }
+                        if (lines.size < 2) continue
+                        found += com.example.music.lyrics.LyricCandidate(
+                            id = "lrclib-${item.optLong("id", i.toLong())}",
+                            title = title.ifBlank { song.title },
+                            artist = itemArtist.ifBlank { song.artist },
+                            source = if (synced.isNotBlank() && synced != "null") LyricsSource.OnlineSynced else LyricsSource.OnlinePlain,
+                            synced = synced.isNotBlank() && synced != "null",
+                            payload = raw,
+                            lines = lines,
+                        )
+                    }
+                }
+            }
+            fun addMeting(server: String, source: LyricsSource) {
+                val query = encode("${song.title} ${song.primaryArtist}")
+                for (node in metingNodes) {
+                    val body = httpGet("$node?server=$server&type=search&id=$query") ?: continue
+                    val candidates = parseMetingSearch(body) ?: continue
+                    candidates.filter { artistMatches(song.primaryArtist, it.artist) && titleMatches(song.title, it.title) }
+                        .forEach { candidate ->
+                            found += com.example.music.lyrics.LyricCandidate(
+                                id = "$server-${candidate.lrcUrl}",
+                                title = candidate.title,
+                                artist = candidate.artist,
+                                source = source,
+                                synced = true,
+                                payload = candidate.lrcUrl,
+                            )
+                        }
+                    if (candidates.isNotEmpty()) break
+                }
+            }
+            addMeting("tencent", LyricsSource.QqMusic)
+            addMeting("netease", LyricsSource.Netease)
+            found.distinctBy { it.id }.sortedWith(
+                compareByDescending<com.example.music.lyrics.LyricCandidate> { it.synced }
+                    .thenByDescending { titleMatches(song.title, it.title) && artistMatches(song.primaryArtist, it.artist) },
+            )
+        }
+
+    suspend fun loadLyricCandidate(song: Song, candidate: com.example.music.lyrics.LyricCandidate): Pair<List<LyricLine>, LyricsSource>? =
+        withContext(Dispatchers.IO) {
+            val lines = candidate.lines.ifEmpty {
+                downloadLyricText(candidate.payload).orEmpty()
+            }
+            if (lines.size < 2) return@withContext null
+            writeCachedLyrics(song.id, lines, candidate.source)
+            lines to candidate.source
+        }
+
+    fun applyLyrics(songId: String, lines: List<LyricLine>, source: LyricsSource) {
+        writeCachedLyrics(songId, lines, source)
+    }
+
     suspend fun fetchTrackMetadata(song: Song): SongEnrichment = withContext(Dispatchers.IO) {
         val query = encode("${song.primaryArtist} ${song.title}")
         val body = httpGet("https://itunes.apple.com/search?term=$query&entity=song&limit=6")

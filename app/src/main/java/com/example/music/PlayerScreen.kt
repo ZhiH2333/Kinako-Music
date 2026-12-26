@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -103,9 +104,12 @@ import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.icons.MochiIconStyle
 import ui.feice.mochi.icons.MochiLucideIcon
+import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.list.mochiReorderable
+import ui.feice.mochi.list.rememberMochiReorderState
 import ui.feice.mochi.theme.MochiTheme
 
 private val VisualModeLabels = persistentListOf("封面", "歌词")
@@ -137,6 +141,11 @@ fun PlayerScreen(
     onCycleSpeed: () -> Unit = {},
     onRemoveFromQueue: (Int) -> Unit = {},
     onClearQueue: () -> Unit = {},
+    onMoveQueue: (Int, Int) -> Unit = { _, _ -> },
+    onSaveQueue: () -> Unit = {},
+    onPickLyrics: () -> Unit = {},
+    onImportLyrics: () -> Unit = {},
+    onEditLyrics: () -> Unit = {},
     bookmarks: List<Pair<Long, String>> = emptyList(),
     onSeekBookmark: (Long) -> Unit = {},
 ) {
@@ -151,6 +160,9 @@ fun PlayerScreen(
             MochiItem(lyricsSourceMenuLabel(enrichment.lyricsSource), icon = { tint -> MochiLucideIcon("info", tint = tint) }),
             MochiItem("查看歌词", divider = true, icon = { tint -> MochiLucideIcon("message-square-quote", tint = tint) }),
             MochiItem("重新搜寻歌词", icon = { tint -> MochiLucideIcon("search", tint = tint) }),
+            MochiItem("挑选歌词", icon = { tint -> MochiLucideIcon("list", tint = tint) }),
+            MochiItem("导入歌词", icon = { tint -> MochiLucideIcon("file-plus", tint = tint) }),
+            MochiItem("编辑歌词", icon = { tint -> MochiLucideIcon("pencil", tint = tint) }),
             MochiItem("下一首播放", icon = { tint -> MochiLucideIcon("list-plus", tint = tint) }),
             MochiItem("加入播放队列", icon = { tint -> MochiLucideIcon("list-music", tint = tint) }),
             MochiItem("评分", icon = { tint -> MochiLucideIcon("star", tint = tint) }),
@@ -242,12 +254,15 @@ fun PlayerScreen(
                         when (index) {
                             1 -> onVisualModeChange(PlayerVisualMode.Lyrics)
                             2 -> onRefetchMetadata()
-                            3 -> onPlayNext()
-                            4 -> onAppend()
-                            5 -> ratingOpen = true
-                            6 -> onBookmark()
-                            7 -> onToggleAb()
-                            8 -> onCycleSpeed()
+                            3 -> onPickLyrics()
+                            4 -> onImportLyrics()
+                            5 -> onEditLyrics()
+                            6 -> onPlayNext()
+                            7 -> onAppend()
+                            8 -> ratingOpen = true
+                            9 -> onBookmark()
+                            10 -> onToggleAb()
+                            11 -> onCycleSpeed()
                         }
                     },
                     size = 44.dp,
@@ -522,6 +537,9 @@ fun PlayerScreen(
                     MochiSheetHeader(
                         title = "播放队列",
                         actions = {
+                            MochiIconButton(onClick = onSaveQueue, size = 44.dp) {
+                                MochiLucideIcon("save", size = 18.dp, contentDescription = "保存队列为播放列表")
+                            }
                             MochiIconButton(onClick = onClearQueue, size = 44.dp) {
                                 MochiLucideIcon("trash-2", size = 18.dp, contentDescription = "清空队列")
                             }
@@ -533,35 +551,44 @@ fun PlayerScreen(
                 },
             ) {
                 item {
+                    val reorder = rememberMochiReorderState { from, to -> onMoveQueue(from, to) }
                     MochiListSection {
                         queue.forEachIndexed { idx, track ->
                             val active = idx == state.index
-                            MochiListRow(
-                                title = track.title,
-                                subtitle = track.artist,
-                                value = formatTime(track.durationSeconds),
-                                selected = active,
-                                onClick = {
-                                    onSelectFromQueue(idx)
-                                    queueSheet.hide()
-                                },
-                                leadingStyle = MochiListLeadingStyle.Tile,
-                                leadingSize = 40.dp,
-                                leading = {
-                                    AlbumArtwork(
-                                        bitmap = bitmaps[track.id],
-                                        seedColor = Color(track.seedColorArgb),
-                                        cornerRadius = 8.dp,
-                                        iconSize = 16.dp,
-                                        modifier = Modifier.size(40.dp),
-                                    )
-                                },
-                                trailing = {
-                                    MochiIconButton(onClick = { onRemoveFromQueue(idx) }, size = 36.dp) {
-                                        MochiLucideIcon("x", size = 16.dp, contentDescription = "从队列移除")
-                                    }
-                                },
-                            )
+                            key("${track.id}-$idx") {
+                                MochiListRow(
+                                    title = track.title,
+                                    subtitle = track.artist,
+                                    value = formatTime(track.durationSeconds),
+                                    selected = active,
+                                    onClick = {
+                                        onSelectFromQueue(idx)
+                                        queueSheet.hide()
+                                    },
+                                    modifier = Modifier.mochiReorderable(
+                                        state = reorder,
+                                        key = "${track.id}-$idx",
+                                        index = idx,
+                                        liftedColor = MochiListDefaults.colors().container,
+                                    ),
+                                    leadingStyle = MochiListLeadingStyle.Tile,
+                                    leadingSize = 40.dp,
+                                    leading = {
+                                        AlbumArtwork(
+                                            bitmap = bitmaps[track.id],
+                                            seedColor = Color(track.seedColorArgb),
+                                            cornerRadius = 8.dp,
+                                            iconSize = 16.dp,
+                                            modifier = Modifier.size(40.dp),
+                                        )
+                                    },
+                                    trailing = {
+                                        MochiIconButton(onClick = { onRemoveFromQueue(idx) }, size = 36.dp) {
+                                            MochiLucideIcon("x", size = 16.dp, contentDescription = "从队列移除")
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }

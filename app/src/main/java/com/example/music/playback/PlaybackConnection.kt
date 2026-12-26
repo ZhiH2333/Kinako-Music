@@ -24,6 +24,7 @@ data class PlaybackUiState(
     val index: Int = 0,
     val repeatMode: RepeatMode = RepeatMode.All,
     val shuffle: Boolean = false,
+    val sleepEndsAtMs: Long = 0L,
 )
 
 class PlaybackConnection(context: Context) {
@@ -33,6 +34,7 @@ class PlaybackConnection(context: Context) {
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
     private var queueIds: List<String> = emptyList()
     private var repeatMode: RepeatMode = RepeatMode.All
+    private var sleepEndsAtMs: Long = 0L
 
     fun connect() {
         if (controller != null) return
@@ -140,12 +142,21 @@ class PlaybackConnection(context: Context) {
     }
 
     fun setSleepTimer(minutes: Int, songs: Int = 0) {
+        sleepEndsAtMs = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
         controller?.sendCustomCommand(
             SessionCommand(PlaybackService.CMD_SLEEP, Bundle.EMPTY),
             Bundle().apply {
                 putInt(PlaybackService.EXTRA_MINUTES, minutes)
                 putInt(PlaybackService.EXTRA_SLEEP_SONGS, songs)
             },
+        )
+        publish()
+    }
+
+    fun setLyricLine(line: String) {
+        controller?.sendCustomCommand(
+            SessionCommand(PlaybackService.CMD_LYRIC_LINE, Bundle.EMPTY),
+            Bundle().apply { putString(PlaybackService.EXTRA_LYRIC_LINE, line) },
         )
     }
 
@@ -213,6 +224,7 @@ class PlaybackConnection(context: Context) {
             index = current.currentMediaItemIndex.coerceAtLeast(0),
             repeatMode = repeatMode,
             shuffle = repeatMode == RepeatMode.Shuffle,
+            sleepEndsAtMs = sleepEndsAtMs,
         )
     }
 }

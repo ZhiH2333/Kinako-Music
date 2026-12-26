@@ -13,7 +13,8 @@ object ScanMerge {
             lyrics = scanned.lyrics.ifBlank { existing.lyrics },
             replayGainTrack = scanned.replayGainTrack ?: existing.replayGainTrack,
             replayGainAlbum = scanned.replayGainAlbum ?: existing.replayGainAlbum,
-            artworkUri = scanned.artworkUri ?: existing.artworkUri,
+            artworkUri = existing.artworkUri ?: scanned.artworkUri,
+            lyricsOffsetMs = existing.lyricsOffsetMs,
             missing = false,
         )
     }

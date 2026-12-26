@@ -60,6 +60,7 @@ data class TrackEntity(
     val missing: Boolean = false,
     val lossless: Boolean = false,
     val artworkUri: String? = null,
+    val lyricsOffsetMs: Long = 0L,
 ) {
     fun toSong(): Song = Song(
         id = id,
@@ -102,6 +103,7 @@ data class TrackEntity(
         missing = missing,
         lossless = lossless || looksLossless(mimeType, path),
         durationMs = durationMs,
+        lyricsOffsetMs = lyricsOffsetMs,
     )
 }
 

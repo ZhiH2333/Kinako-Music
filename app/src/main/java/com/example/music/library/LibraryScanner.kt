@@ -25,6 +25,7 @@ object LibraryScanner {
         incrementalSince: Long = 0L,
         enrichTags: Boolean = false,
         onProgress: (ScanProgress) -> Unit = {},
+        options: ScanOptions = ScanOptions(),
     ): List<TrackEntity> = withContext(Dispatchers.IO) {
         val resolver = context.applicationContext.contentResolver
         val collection = if (Build.VERSION.SDK_INT >= 29) {
@@ -93,7 +94,7 @@ object LibraryScanner {
                 }
                 if (!cursor.isNull(musicCol) && cursor.getInt(musicCol) == 0) continue
                 val durationMs = cursor.getLong(durationCol)
-                if (durationMs in 1L until 1_000L) continue
+                if (durationMs in 1L until options.minDurationMs) continue
                 val id = cursor.getLong(idCol)
                 val displayName = cursor.getString(nameCol).orEmpty()
                 val uri = ContentUris.withAppendedId(collection, id)
@@ -105,6 +106,7 @@ object LibraryScanner {
                     storageRoot = Environment.getExternalStorageDirectory()?.absolutePath.orEmpty(),
                 )
                 val folder = MediaPath.folderOf(path, relative)
+                if (options.hides(folder, path)) continue
                 val mime = cursor.getString(mimeCol).orEmpty()
                 val title = cursor.getString(titleCol)
                     ?.takeIf { it.isNotBlank() && it != "<unknown>" }
@@ -161,7 +163,7 @@ object LibraryScanner {
         tracks
     }
 
-    suspend fun listLocalIds(context: Context): List<String> = withContext(Dispatchers.IO) {
+    suspend fun listLocalIds(context: Context, options: ScanOptions = ScanOptions()): List<String> = withContext(Dispatchers.IO) {
         val resolver = context.applicationContext.contentResolver
         val collection = if (Build.VERSION.SDK_INT >= 29) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -171,14 +173,18 @@ object LibraryScanner {
         val ids = mutableListOf<String>()
         resolver.query(
             collection,
-            arrayOf(
-                MediaStore.Audio.Media._ID,
-                MediaStore.Audio.Media.DURATION,
-                MediaStore.Audio.Media.IS_MUSIC,
-                MediaStore.Audio.Media.IS_RINGTONE,
-                MediaStore.Audio.Media.IS_ALARM,
-                MediaStore.Audio.Media.IS_NOTIFICATION,
-            ),
+            buildList {
+                add(MediaStore.Audio.Media._ID)
+                add(MediaStore.Audio.Media.DURATION)
+                add(MediaStore.Audio.Media.IS_MUSIC)
+                add(MediaStore.Audio.Media.IS_RINGTONE)
+                add(MediaStore.Audio.Media.IS_ALARM)
+                add(MediaStore.Audio.Media.IS_NOTIFICATION)
+                add(MediaStore.Audio.Media.DISPLAY_NAME)
+                if (Build.VERSION.SDK_INT >= 29) add(MediaStore.Audio.Media.RELATIVE_PATH)
+                @Suppress("DEPRECATION")
+                add(MediaStore.Audio.Media.DATA)
+            }.toTypedArray(),
             null,
             null,
             null,
@@ -189,13 +195,25 @@ object LibraryScanner {
             val ringtoneCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_RINGTONE)
             val alarmCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_ALARM)
             val notificationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_NOTIFICATION)
+            val nameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+            val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+            val relativeCol = cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
             while (cursor.moveToNext()) {
                 if (cursor.getInt(ringtoneCol) == 1 || cursor.getInt(alarmCol) == 1 || cursor.getInt(notificationCol) == 1) {
                     continue
                 }
                 if (!cursor.isNull(musicCol) && cursor.getInt(musicCol) == 0) continue
                 val durationMs = cursor.getLong(durationCol)
-                if (durationMs in 1L until 1_000L) continue
+                if (durationMs in 1L until options.minDurationMs) continue
+                val displayName = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                val relative = if (relativeCol >= 0) cursor.getString(relativeCol) else null
+                val path = MediaPath.resolve(
+                    data = if (dataCol >= 0) cursor.getString(dataCol) else null,
+                    relativePath = relative,
+                    displayName = displayName,
+                    storageRoot = Environment.getExternalStorageDirectory()?.absolutePath.orEmpty(),
+                )
+                if (options.hides(MediaPath.folderOf(path, relative), path)) continue
                 ids += "local-${cursor.getLong(idCol)}"
             }
         }

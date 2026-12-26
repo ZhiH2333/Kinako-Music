@@ -80,6 +80,24 @@ interface MusicDao {
     @Query("UPDATE tracks SET lyrics = :lyrics WHERE id = :id")
     suspend fun setLyrics(id: String, lyrics: String)
 
+    @Query("UPDATE tracks SET lyricsOffsetMs = :offsetMs WHERE id = :id")
+    suspend fun setLyricsOffset(id: String, offsetMs: Long)
+
+    @Query("UPDATE tracks SET artworkUri = :artworkUri WHERE id = :id")
+    suspend fun setArtworkUri(id: String, artworkUri: String?)
+
+    @Query("UPDATE tracks SET replayGainTrack = :gain WHERE id = :id")
+    suspend fun setReplayGainTrack(id: String, gain: Float)
+
+    @Query("UPDATE tracks SET uri = :uri, path = :path, folder = :folder, missing = 0 WHERE id = :id")
+    suspend fun relocate(id: String, uri: String, path: String, folder: String)
+
+    @Query("SELECT * FROM tracks WHERE missing = 0 AND replayGainTrack IS NULL AND replayGainAlbum IS NULL")
+    suspend fun tracksMissingReplayGain(): List<TrackEntity>
+
+    @Query("UPDATE playlists SET name = :name, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun renamePlaylist(id: String, name: String, updatedAt: Long)
+
     @Query("UPDATE tracks SET title = :title, artist = :artist, album = :album, albumArtist = :albumArtist, trackNumber = :trackNumber, discNumber = :discNumber, year = :year, genre = :genre, composer = :composer WHERE id = :id")
     suspend fun updateTags(
         id: String,

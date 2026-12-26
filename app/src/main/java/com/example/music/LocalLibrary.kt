@@ -36,6 +36,9 @@ object LocalLibrary {
     }
 
     suspend fun loadArtwork(context: Context, song: Song): Bitmap? = withContext(Dispatchers.IO) {
+        song.artworkUrl?.takeIf { it.startsWith("/") }?.let { path ->
+            BitmapFactory.decodeFile(path)?.let { return@withContext it }
+        }
         LibraryRepository(context).findFolderCover(song)?.let { file ->
             BitmapFactory.decodeFile(file.absolutePath)?.let { return@withContext it }
         }
