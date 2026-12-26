@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Music</string>
+    <string name="app_name">Kinako</string>
     <string name="playback_channel">Playback</string>
     <string name="playback_channel_desc">Lock screen and notification playback controls</string>
 </resources>

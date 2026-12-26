@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">音乐</string>
+    <string name="app_name">Kinako</string>
     <string name="playback_channel">播放控制</string>
     <string name="playback_channel_desc">锁屏与通知栏播放控制</string>
 </resources>
