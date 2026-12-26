@@ -22,6 +22,7 @@ data class Song(
     val sourceTag: String = "本地文件",
     val mediaUri: String = "",
     val albumId: Long = 0L,
+    val filePath: String = "",
 ) : Serializable {
     val primaryArtist: String
         get() = artist
@@ -74,7 +75,13 @@ fun parseLrc(raw: String): List<LyricLine> {
                 2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
                 else -> fracStr.take(3).toLongOrNull() ?: 0L
             }
-            result += LyricLine((min * 60L + sec) * 1000L + millis, text)
+            val timeMs = (min * 60L + sec) * 1000L + millis
+            val previous = result.lastOrNull()
+            if (previous != null && previous.timeMs == timeMs && previous.translation == null && previous.text != text) {
+                result[result.lastIndex] = previous.copy(translation = text)
+            } else {
+                result += LyricLine(timeMs, text)
+            }
         }
     }
     return result.sortedBy { it.timeMs }
@@ -165,12 +172,6 @@ fun buildLocalAlbums(tracks: List<Song>): List<Album> =
             tracks = group,
         )
     }
-
-fun fallbackLyricsFor(song: Song): List<LyricLine> = listOf(
-    LyricLine(0L, song.title, song.artist),
-    LyricLine(8_000L, if (song.hasVocals) "暂未获取到在线同步歌词" else "纯音乐，暂无歌词"),
-    LyricLine(20_000L, "可点击右上角更多按钮重新通过 LRCLIB 搜寻歌词"),
-)
 
 fun seedColorArgb(seed: String): Long {
     val palette = longArrayOf(

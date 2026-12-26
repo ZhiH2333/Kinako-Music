@@ -11,7 +11,6 @@ enum class RepeatMode(val label: String) {
 
 enum class PlayerVisualMode(val label: String) {
     Cover("封面"),
-    Vinyl("彩胶"),
     Lyrics("歌词"),
 }
 
@@ -28,6 +27,7 @@ data class AppSettings(
     val autoFetchMetadata: Boolean = true,
     val autoFetchLyrics: Boolean = true,
     val defaultVisualMode: PlayerVisualMode = PlayerVisualMode.Cover,
+    val glassMaterials: Boolean = true,
 ) : Serializable
 
 data class PlayerState(
