@@ -1,9 +1,12 @@
 package com.example.music
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -39,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -209,7 +213,7 @@ fun PlayerScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = song.title,
-                            style = styles.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            style = styles.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -279,7 +283,7 @@ fun PlayerScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = song.title,
-                            style = styles.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                            style = styles.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -509,6 +513,62 @@ private fun Modifier.graphicsLayerScale(scale: Float): Modifier =
     }
 
 @Composable
+private fun LyricLineRow(
+    line: LyricLine,
+    active: Boolean,
+    distance: Int,
+    blurEnabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val motion = spring<Float>(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
+    val targetScale = if (active) 1f else 0.94f
+    val targetAlpha = when {
+        active -> 1f
+        distance <= 1 -> 0.55f
+        distance == 2 -> 0.38f
+        else -> 0.28f
+    }
+    val scale by animateFloatAsState(targetValue = targetScale, animationSpec = motion, label = "lyricScale")
+    val alpha by animateFloatAsState(targetValue = targetAlpha, animationSpec = motion, label = "lyricAlpha")
+    val blurRadius = when {
+        !blurEnabled || active || Build.VERSION.SDK_INT < 31 -> 0.dp
+        distance <= 1 -> 0.6.dp
+        distance == 2 -> 1.8.dp
+        else -> 3.dp
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                this.alpha = alpha
+            }
+            .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+    ) {
+        Text(
+            text = line.text,
+            style = MochiTheme.textStyles.titleLarge.copy(
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+            ),
+            color = Color.White,
+        )
+        if (!line.translation.isNullOrBlank()) {
+            Text(
+                text = line.translation,
+                style = MochiTheme.textStyles.subhead.copy(
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = Color.White.copy(alpha = 0.78f),
+            )
+        }
+    }
+}
+
+@Composable
 private fun LyricsStage(
     lines: List<LyricLine>,
     activeIndex: Int,
@@ -569,31 +629,16 @@ private fun LyricsStage(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 itemsIndexed(lines, key = { i, item -> "${item.timeMs}-$i" }) { index, line ->
-                    val active = index == activeIndex
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                userBrowsing = false
-                                onSeekToLine(line)
-                            }
-                            .padding(vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = line.text,
-                            style = MochiTheme.textStyles.titleLarge.copy(
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
-                            color = Color.White.copy(alpha = if (active) 1f else 0.46f),
-                        )
-                        if (!line.translation.isNullOrBlank()) {
-                            Text(
-                                text = line.translation,
-                                style = MochiTheme.textStyles.subhead,
-                                color = Color.White.copy(alpha = if (active) 0.78f else 0.36f),
-                            )
-                        }
-                    }
+                    LyricLineRow(
+                        line = line,
+                        active = index == activeIndex,
+                        distance = if (activeIndex < 0) 3 else abs(index - activeIndex),
+                        blurEnabled = !userBrowsing,
+                        onClick = {
+                            userBrowsing = false
+                            onSeekToLine(line)
+                        },
+                    )
                 }
             }
         }
