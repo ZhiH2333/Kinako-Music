@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
+        android:icon="@drawable/ic_music"
         android:label="音乐"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
