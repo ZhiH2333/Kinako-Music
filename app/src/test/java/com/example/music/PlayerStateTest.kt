@@ -8,12 +8,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerStateTest {
+    private val queue = listOf(
+        testSong("a", "Morning Line"),
+        testSong("b", "Night Drive"),
+        testSong("c", "Glass Harbor"),
+        testSong("d", "Paper Lantern"),
+        testSong("e", "Quiet Station"),
+    )
+
+    @Test
+    fun emptyQueueUsesPlaceholderAndIgnoresSkip() {
+        val empty = emptyList<Song>()
+        val state = PlayerState(isPlaying = true, progress = 0.4f)
+        assertEquals(placeholderSong, state.currentSong(empty))
+        assertEquals(state, state.next(0))
+        assertEquals(state, state.previous(0))
+        val ended = state.advanceOnTrackEnd(0)
+        assertFalse(ended.isPlaying)
+        assertEquals(0f, ended.progress)
+    }
+
     @Test
     fun selectingAnotherSongResetsOnlyProgress() {
         val playing = PlayerState().togglePlayback().seek(0.4f)
-        assertEquals(playing, playing.select(0))
-        val selected = playing.select(2)
-        assertEquals(songs[2], selected.song)
+        assertEquals(playing, playing.select(0, queue.size))
+        val selected = playing.select(2, queue.size)
+        assertEquals(queue[2], selected.currentSong(queue))
         assertEquals(0f, selected.progress)
         assertTrue(selected.isPlaying)
     }
@@ -21,15 +41,15 @@ class PlayerStateTest {
     @Test
     fun skippingWrapsAtBothEnds() {
         val initial = PlayerState()
-        assertEquals(songs.first(), initial.song)
-        assertEquals(songs.last(), initial.previous().song)
-        assertEquals(initial, initial.previous().next())
-        assertEquals(initial, initial.next().previous())
+        assertEquals(queue.first(), initial.currentSong(queue))
+        assertEquals(queue.last(), initial.previous(queue.size).currentSong(queue))
+        assertEquals(initial, initial.previous(queue.size).next(queue.size))
+        assertEquals(initial, initial.next(queue.size).previous(queue.size))
     }
 
     @Test
     fun pausingPreservesTheTrackAndPosition() {
-        val paused = PlayerState().next().seek(0.5f)
+        val paused = PlayerState().next(queue.size).seek(0.5f)
         assertEquals(paused, paused.togglePlayback().togglePlayback())
     }
 
@@ -44,23 +64,23 @@ class PlayerStateTest {
     fun repeatModesAndFavoritesUpdatePredictably() {
         val one = PlayerState(index = 1, isPlaying = true, progress = 0.9f).cycleRepeatMode()
         assertEquals(RepeatMode.One, one.repeatMode)
-        val looped = one.advanceOnTrackEnd()
+        val looped = one.advanceOnTrackEnd(queue.size)
         assertEquals(1, looped.index)
         assertEquals(0f, looped.progress)
 
         val shuffled = one.cycleRepeatMode()
         assertEquals(RepeatMode.Shuffle, shuffled.repeatMode)
-        assertEquals(4, shuffled.next(randomIndex = { 4 }).index)
+        assertEquals(4, shuffled.next(queue.size, randomIndex = { 4 }).index)
 
-        val favored = shuffled.toggleFavorite(songs[1].id)
-        assertTrue(favored.isFavorite(songs[1].id))
-        assertFalse(favored.toggleFavorite(songs[1].id).isFavorite(songs[1].id))
+        val favored = shuffled.toggleFavorite(queue[1].id)
+        assertTrue(favored.isFavorite(queue[1].id))
+        assertFalse(favored.toggleFavorite(queue[1].id).isFavorite(queue[1].id))
     }
 
     @Test
     fun lrcParserHandlesTimestampsSweepAndInterludes() {
         val sample = """
-            [ar:Janji]
+            [ar:Local]
             [00:12.50] I'm walking alone
             [00:18.0] The streets are empty
             [00:32.00][01:05.125] We are the heroes tonight
@@ -90,4 +110,14 @@ class PlayerStateTest {
         assertNotNull(bridgeDots)
         assertNull(interludeProgress(parsed, activeIndex = 0, currentMs = 14_000L))
     }
+
+    private fun testSong(id: String, title: String) = Song(
+        id = id,
+        title = title,
+        artist = "Local Artist",
+        album = "Local Album",
+        durationSeconds = 180,
+        seedColorArgb = 0xFF3E68B8,
+        mediaUri = "content://media/external/audio/media/$id",
+    )
 }

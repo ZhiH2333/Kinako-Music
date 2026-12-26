@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -96,40 +100,67 @@ private val RootTabs = persistentListOf(
 
 @Composable
 private fun MusicApp() {
+    val context = LocalContext.current
     var settings by rememberSaveable { mutableStateOf(AppSettings()) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var visualMode by rememberSaveable { mutableStateOf(settings.defaultVisualMode) }
     var player by rememberSaveable { mutableStateOf(PlayerState()) }
 
-    var queue by remember { mutableStateOf(songs) }
-    var downloadedCustomSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var queue by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var scanning by remember { mutableStateOf(false) }
+    var permissionGranted by remember { mutableStateOf(LocalLibrary.hasAudioPermission(context)) }
+    var scanNonce by remember { mutableIntStateOf(0) }
     val enrichments = remember { mutableStateMapOf<String, SongEnrichment>() }
     val bitmaps = remember { mutableStateMapOf<String, Bitmap>() }
     val extractedColors = remember { mutableStateMapOf<String, Color>() }
 
     var albumSearchQuery by rememberSaveable { mutableStateOf("") }
-    var onlineAlbums by remember { mutableStateOf<List<Album>>(emptyList()) }
-    var searchingAlbums by remember { mutableStateOf(false) }
     var fetchingAll by remember { mutableStateOf(false) }
-
-    var ncsQuery by rememberSaveable { mutableStateOf("") }
-    var ncsResults by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var searchingNcs by remember { mutableStateOf(false) }
-    var downloadingNcsIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var detailAlbum by remember { mutableStateOf<Album?>(null) }
     val albumSheetState = rememberMochiSheetState()
-    val ncsSheetState = rememberMochiSheetState()
     val toast = rememberMochiToastState()
     val scope = rememberCoroutineScope()
+    val playback = remember { PlaybackController(context) }
+
+    DisposableEffect(playback) {
+        onDispose { playback.release() }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        permissionGranted = granted
+        if (granted) {
+            scanNonce += 1
+        } else {
+            toast.show("未获得音乐读取权限，暂时无法扫描本地曲库")
+        }
+    }
+
+    suspend fun rescanLibrary() {
+        scanning = true
+        val scanned = LocalLibrary.scan(context)
+        queue = scanned
+        if (player.index >= scanned.size) {
+            player = player.copy(index = 0, progress = 0f, isPlaying = false)
+        }
+        scanning = false
+        if (scanned.isEmpty()) {
+            toast.show("没有扫描到本地音乐")
+        }
+    }
 
     LaunchedEffect(Unit) {
-        val saved = MetadataRepository.loadSavedSongs()
-        if (saved.isNotEmpty()) {
-            downloadedCustomSongs = saved
-            queue = (songs + saved).distinctBy { it.id }
+        if (!permissionGranted) {
+            permissionLauncher.launch(LocalLibrary.audioPermission())
         }
+    }
+
+    LaunchedEffect(permissionGranted, scanNonce) {
+        if (!permissionGranted) return@LaunchedEffect
+        rescanLibrary()
     }
 
     val currentSong = player.currentSong(queue)
@@ -149,15 +180,27 @@ private fun MusicApp() {
     )
 
     suspend fun enrichSong(song: Song, force: Boolean = false) {
+        if (song.id == placeholderSong.id) return
         val existing = enrichments[song.id] ?: SongEnrichment()
         var merged = existing
+
+        if (bitmaps[song.id] == null || force) {
+            val embedded = LocalLibrary.loadArtwork(context, song)
+            if (embedded != null) {
+                bitmaps[song.id] = embedded
+                extractedColors[song.id] = MetadataRepository.extractDominantColor(
+                    embedded,
+                    Color(song.seedColorArgb),
+                )
+            }
+        }
 
         if (settings.autoFetchMetadata && (force || !existing.metadataFetched)) {
             val fetched = MetadataRepository.fetchTrackMetadata(song)
             merged = merged.copy(
-                album = fetched.album ?: merged.album,
-                year = fetched.year ?: merged.year,
-                genre = fetched.genre ?: merged.genre,
+                album = song.album.ifBlank { fetched.album } ?: merged.album,
+                year = song.year.ifBlank { fetched.year } ?: merged.year,
+                genre = fetched.genre ?: song.genre.ifBlank { null } ?: merged.genre,
                 artworkUrl = fetched.artworkUrl ?: song.artworkUrl ?: merged.artworkUrl,
                 metadataFetched = true,
             )
@@ -165,7 +208,7 @@ private fun MusicApp() {
         }
 
         val artUrl = merged.artworkUrl ?: song.artworkUrl
-        if (artUrl != null && (force || bitmaps[song.id] == null)) {
+        if (bitmaps[song.id] == null && artUrl != null) {
             val bmp = MetadataRepository.loadBitmap(artUrl)
             if (bmp != null) {
                 bitmaps[song.id] = bmp
@@ -180,119 +223,11 @@ private fun MusicApp() {
         if (settings.autoFetchLyrics && (force || merged.lyricsSource == LyricsSource.None)) {
             enrichments[song.id] = merged.copy(lyricsSource = LyricsSource.Searching)
             val (lines, source) = MetadataRepository.fetchLyrics(song, forceRefresh = force)
-            merged = merged.copy(lyrics = lines, lyricsSource = source)
+            merged = merged.copy(
+                lyrics = lines,
+                lyricsSource = source,
+            )
             enrichments[song.id] = merged
-        }
-    }
-
-    fun triggerAlbumSearch(keyword: String) {
-        val trimmed = keyword.trim()
-        if (trimmed.isEmpty()) return
-        scope.launch {
-            searchingAlbums = true
-            val found = MetadataRepository.searchAlbums(trimmed)
-            onlineAlbums = found
-            searchingAlbums = false
-            if (found.isEmpty()) {
-                toast.show("未搜寻到相关专辑")
-            } else {
-                found.forEach { album ->
-                    val url = album.artworkUrl ?: return@forEach
-                    if (bitmaps[url] == null) {
-                        launch {
-                            MetadataRepository.loadBitmap(url)?.let { bitmaps[url] = it }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fun triggerNcsSearch(keyword: String) {
-        val trimmed = keyword.trim()
-        if (trimmed.isEmpty()) return
-        scope.launch {
-            searchingNcs = true
-            val found = MetadataRepository.searchNcsSongs(trimmed, limit = 16)
-            ncsResults = found
-            searchingNcs = false
-            if (found.isEmpty()) {
-                toast.show("未搜寻到匹配的 NCS 曲目")
-            } else {
-                found.forEach { song ->
-                    val url = song.artworkUrl ?: return@forEach
-                    if (bitmaps[url] == null) {
-                        launch {
-                            MetadataRepository.loadBitmap(url)?.let {
-                                bitmaps[url] = it
-                                bitmaps[song.id] = it
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fun openNcsDownloader(initialQuery: String) {
-        if (initialQuery.isNotBlank()) {
-            ncsQuery = initialQuery
-            triggerNcsSearch(initialQuery)
-        } else if (ncsResults.isEmpty()) {
-            ncsQuery = "NCS"
-            triggerNcsSearch("NCS")
-        }
-        ncsSheetState.show()
-    }
-
-    fun addOrPlayDownloadedSong(song: Song, autoOpenLyrics: Boolean) {
-        scope.launch {
-            downloadingNcsIds = downloadingNcsIds + song.id
-            val existingIdx = queue.indexOfFirst {
-                it.id == song.id || (it.title.equals(song.title, true) && it.primaryArtist.equals(song.primaryArtist, true))
-            }
-            val targetIdx = if (existingIdx >= 0) {
-                existingIdx
-            } else {
-                val updatedQueue = queue + song
-                queue = updatedQueue
-                val updatedCustom = (downloadedCustomSongs + song).distinctBy { it.id }
-                downloadedCustomSongs = updatedCustom
-                MetadataRepository.saveDownloadedSongs(updatedCustom)
-                updatedQueue.lastIndex
-            }
-            enrichSong(queue[targetIdx], force = false)
-            downloadingNcsIds = downloadingNcsIds - song.id
-            player = player.select(targetIdx, queue.size).copy(isPlaying = true)
-            if (autoOpenLyrics) {
-                visualMode = PlayerVisualMode.Lyrics
-                playerExpanded = true
-            }
-            toast.show("已下载并缓存《${song.title}》封面与歌词")
-        }
-    }
-
-    fun downloadNcsBatch(batch: List<Song>) {
-        if (batch.isEmpty()) return
-        scope.launch {
-            val additions = batch.filter { candidate ->
-                queue.none {
-                    it.id == candidate.id ||
-                        (it.title.equals(candidate.title, true) && it.primaryArtist.equals(candidate.primaryArtist, true))
-                }
-            }
-            if (additions.isEmpty()) return@launch
-            downloadingNcsIds = downloadingNcsIds + additions.map { it.id }
-            val updatedQueue = queue + additions
-            queue = updatedQueue
-            val updatedCustom = (downloadedCustomSongs + additions).distinctBy { it.id }
-            downloadedCustomSongs = updatedCustom
-            MetadataRepository.saveDownloadedSongs(updatedCustom)
-            additions.forEach { song ->
-                enrichSong(song, force = false)
-                downloadingNcsIds = downloadingNcsIds - song.id
-            }
-            toast.show("已批量下载 ${additions.size} 首 NCS 曲目与歌词")
         }
     }
 
@@ -306,17 +241,45 @@ private fun MusicApp() {
         }
     }
 
-    LaunchedEffect(player.isPlaying, player.index, queue) {
-        if (!player.isPlaying) return@LaunchedEffect
-        val durationSec = player.currentSong(queue).durationSeconds.coerceAtLeast(1)
-        val stepFraction = 0.12f / durationSec
+    fun requestLibraryAccess() {
+        if (LocalLibrary.hasAudioPermission(context)) {
+            permissionGranted = true
+            scanNonce += 1
+        } else {
+            permissionLauncher.launch(LocalLibrary.audioPermission())
+        }
+    }
+
+    LaunchedEffect(currentSong.id, currentSong.mediaUri, queue.size) {
+        if (queue.isEmpty() || currentSong.mediaUri.isBlank()) {
+            playback.pause()
+            return@LaunchedEffect
+        }
+        playback.load(currentSong, playWhenReady = player.isPlaying, startProgress = player.progress)
+    }
+
+    LaunchedEffect(player.isPlaying, currentSong.id, queue.size) {
+        if (queue.isEmpty() || currentSong.mediaUri.isBlank()) return@LaunchedEffect
+        if (player.isPlaying) playback.play() else playback.pause()
+    }
+
+    LaunchedEffect(player.isPlaying, currentSong.id, queue.size, player.repeatMode) {
+        if (!player.isPlaying || queue.isEmpty()) return@LaunchedEffect
         while (player.isPlaying) {
-            delay(120L)
-            val nextProgress = player.progress + stepFraction
-            player = if (nextProgress >= 1f) {
-                player.advanceOnTrackEnd(queue.size)
+            delay(200L)
+            if (playback.hasEnded) {
+                if (player.repeatMode == RepeatMode.One) {
+                    playback.seekTo(0f)
+                    playback.play()
+                    player = player.copy(progress = 0f)
+                } else {
+                    player = player.advanceOnTrackEnd(queue.size)
+                }
             } else {
-                player.seek(nextProgress)
+                val duration = playback.durationMs
+                if (duration > 0L) {
+                    player = player.seek(playback.positionMs.toFloat() / duration.toFloat())
+                }
             }
         }
     }
@@ -356,20 +319,24 @@ private fun MusicApp() {
                         enrichments = enrichments,
                         bitmaps = bitmaps,
                         fetchingAll = fetchingAll,
+                        scanning = scanning,
+                        permissionGranted = permissionGranted,
                         onSelectSong = { idx ->
                             player = player.select(idx, queue.size).copy(isPlaying = true)
                         },
                         onOpenLyricsNow = {
+                            if (queue.isEmpty()) return@LibraryScreen
                             visualMode = PlayerVisualMode.Lyrics
                             if (!player.isPlaying) player = player.togglePlayback()
                             playerExpanded = true
                         },
-                        onOpenNcsDownload = ::openNcsDownloader,
                         onOpenAlbum = { album ->
                             detailAlbum = album
                             albumSheetState.show()
                         },
                         onRefreshAllMetadata = ::refreshAllMetadata,
+                        onRequestPermission = ::requestLibraryAccess,
+                        onRescan = { scanNonce += 1 },
                     )
 
                     1 -> AlbumsScreen(
@@ -377,15 +344,11 @@ private fun MusicApp() {
                         enrichments = enrichments,
                         bitmaps = bitmaps,
                         searchQuery = albumSearchQuery,
-                        onlineAlbums = onlineAlbums,
-                        searchingAlbums = searchingAlbums,
                         onQueryChange = { albumSearchQuery = it },
-                        onSubmitSearch = ::triggerAlbumSearch,
                         onOpenAlbum = { album ->
                             detailAlbum = album
                             albumSheetState.show()
                         },
-                        onOpenNcsDownload = ::openNcsDownloader,
                     )
 
                     else -> SettingsScreen(
@@ -393,6 +356,7 @@ private fun MusicApp() {
                         enrichedCount = enrichments.values.count { it.metadataFetched },
                         totalCount = queue.size,
                         fetchingAll = fetchingAll,
+                        scanning = scanning,
                         onSettingsChange = { updated ->
                             if (updated.defaultVisualMode != settings.defaultVisualMode) {
                                 visualMode = updated.defaultVisualMode
@@ -400,6 +364,7 @@ private fun MusicApp() {
                             settings = updated
                         },
                         onRefreshAllMetadata = ::refreshAllMetadata,
+                        onRescanLibrary = ::requestLibraryAccess,
                     )
                 }
             }
@@ -413,20 +378,22 @@ private fun MusicApp() {
                     .onSizeChanged { bottomBarPx = it.height }
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 accessory = {
-                    MiniPlayerAccessory(
-                        song = currentSong,
-                        bitmap = bitmaps[currentSong.id],
-                        accentColor = currentAccent,
-                        isPlaying = player.isPlaying,
-                        onExpand = { playerExpanded = true },
-                        onToggle = { player = player.togglePlayback() },
-                        onNext = { player = player.next(queue.size) },
-                    )
+                    if (queue.isNotEmpty()) {
+                        MiniPlayerAccessory(
+                            song = currentSong,
+                            bitmap = bitmaps[currentSong.id],
+                            accentColor = currentAccent,
+                            isPlaying = player.isPlaying,
+                            onExpand = { playerExpanded = true },
+                            onToggle = { player = player.togglePlayback() },
+                            onNext = { player = player.next(queue.size) },
+                        )
+                    }
                 },
             )
 
             AnimatedVisibility(
-                visible = playerExpanded,
+                visible = playerExpanded && queue.isNotEmpty(),
                 enter = slideInVertically(
                     animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
                     initialOffsetY = { it / 2 },
@@ -448,14 +415,17 @@ private fun MusicApp() {
                     onPrevious = { player = player.previous(queue.size) },
                     onToggle = { player = player.togglePlayback() },
                     onNext = { player = player.next(queue.size) },
-                    onSeek = { player = player.seek(it) },
+                    onSeek = { value ->
+                        player = player.seek(value)
+                        playback.seekTo(value)
+                    },
                     onToggleFavorite = { player = player.toggleFavorite(currentSong.id) },
                     onCycleRepeat = {
                         player = player.cycleRepeatMode()
                         toast.show(player.repeatMode.label)
                     },
                     onSelectFromQueue = { idx ->
-                        player = player.select(idx, queue.size)
+                        player = player.select(idx, queue.size).copy(isPlaying = true)
                     },
                     onRefetchMetadata = {
                         scope.launch {
@@ -471,41 +441,15 @@ private fun MusicApp() {
                 state = albumSheetState,
                 album = detailAlbum,
                 bitmaps = bitmaps,
-                onLoadAlbumTracks = { album ->
-                    MetadataRepository.fetchAlbumTracks(album)
-                },
                 onPlayTrack = { selected, albumTracks ->
                     val existingIdx = queue.indexOfFirst { it.id == selected.id }
                     if (existingIdx >= 0) {
                         player = player.select(existingIdx, queue.size).copy(isPlaying = true)
-                    } else {
-                        val additions = albumTracks.filter { candidate ->
-                            queue.none { it.id == candidate.id }
-                        }
-                        val updatedQueue = queue + additions
-                        val targetIdx = updatedQueue.indexOfFirst { it.id == selected.id }.coerceAtLeast(0)
-                        queue = updatedQueue
-                        player = player.select(targetIdx, updatedQueue.size).copy(isPlaying = true)
+                    } else if (albumTracks.isNotEmpty()) {
+                        player = player.select(0, queue.size).copy(isPlaying = true)
                     }
                     playerExpanded = true
                 },
-            )
-
-            NcsDownloadSheet(
-                state = ncsSheetState,
-                query = ncsQuery,
-                results = ncsResults,
-                searching = searchingNcs,
-                downloadingIds = downloadingNcsIds,
-                existingIds = remember(queue) { queue.map { it.id }.toSet() },
-                existingKeys = remember(queue) {
-                    queue.map { "${it.title.lowercase()}|${it.primaryArtist.lowercase()}" }.toSet()
-                },
-                bitmaps = bitmaps,
-                onQueryChange = { ncsQuery = it },
-                onSearch = ::triggerNcsSearch,
-                onDownloadAndPlay = { song -> addOrPlayDownloadedSong(song, autoOpenLyrics = true) },
-                onDownloadBatch = ::downloadNcsBatch,
             )
 
             MochiToastHost(toast)

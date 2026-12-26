@@ -40,106 +40,8 @@ object MetadataRepository {
 
     fun initStorage(context: Context) {
         if (storageRoot == null) {
-            storageRoot = File(context.applicationContext.filesDir, "ncs_cache").apply { mkdirs() }
+            storageRoot = File(context.applicationContext.filesDir, "music_cache").apply { mkdirs() }
         }
-    }
-
-    suspend fun loadSavedSongs(): List<Song> = withContext(Dispatchers.IO) {
-        val file = storageRoot?.let { File(it, "downloaded_ncs_songs.json") } ?: return@withContext emptyList()
-        if (!file.exists()) return@withContext emptyList()
-        runCatching {
-            val array = JSONArray(file.readText(Charsets.UTF_8))
-            buildList {
-                for (i in 0 until array.length()) {
-                    val obj = array.optJSONObject(i) ?: continue
-                    add(
-                        Song(
-                            id = obj.optString("id"),
-                            title = obj.optString("title"),
-                            artist = obj.optString("artist"),
-                            album = obj.optString("album"),
-                            durationSeconds = obj.optInt("durationSeconds", 200),
-                            seedColorArgb = obj.optLong("seedColorArgb", 0xFF3A7BD5),
-                            year = obj.optString("year"),
-                            genre = obj.optString("genre", "NCS"),
-                            artworkUrl = obj.optString("artworkUrl").ifBlank { null },
-                            hasVocals = obj.optBoolean("hasVocals", true),
-                            sourceTag = obj.optString("sourceTag", "NCS"),
-                        ),
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    suspend fun saveDownloadedSongs(downloaded: List<Song>) = withContext(Dispatchers.IO) {
-        val root = storageRoot ?: return@withContext
-        runCatching {
-            val array = JSONArray()
-            downloaded.forEach { s ->
-                array.put(
-                    JSONObject().apply {
-                        put("id", s.id)
-                        put("title", s.title)
-                        put("artist", s.artist)
-                        put("album", s.album)
-                        put("durationSeconds", s.durationSeconds)
-                        put("seedColorArgb", s.seedColorArgb)
-                        put("year", s.year)
-                        put("genre", s.genre)
-                        put("artworkUrl", s.artworkUrl.orEmpty())
-                        put("hasVocals", s.hasVocals)
-                        put("sourceTag", s.sourceTag)
-                    },
-                )
-            }
-            File(root, "downloaded_ncs_songs.json").writeText(array.toString(), Charsets.UTF_8)
-        }
-    }
-
-    /**
-     * Searches NCS / electronic tracks online via iTunes Search API so the user can
-     * download and cache additional NCS songs, HD covers, and synced LRCLIB lyrics locally.
-     */
-    suspend fun searchNcsSongs(query: String, limit: Int = 16): List<Song> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) return@withContext emptyList()
-        val body = httpGet("https://itunes.apple.com/search?term=${encode(trimmed)}&entity=song&limit=$limit")
-            ?: return@withContext emptyList()
-
-        runCatching {
-            val results = JSONObject(body).optJSONArray("results") ?: return@withContext emptyList()
-            buildList {
-                for (i in 0 until results.length()) {
-                    val item = results.optJSONObject(i) ?: continue
-                    val trackId = item.optLong("trackId", 0L)
-                    if (trackId == 0L) continue
-                    val title = item.optString("trackName").ifBlank { continue }
-                    val artist = item.optString("artistName").ifBlank { "NCS Artist" }
-                    val album = item.optString("collectionName").ifBlank { "$title - Single" }
-                    val durationSec = (item.optLong("trackTimeMillis", 200_000L) / 1000L)
-                        .toInt()
-                        .coerceIn(30, 1800)
-                    val art = upgradeArtworkUrl(item.optString("artworkUrl100"))
-                    val year = item.optString("releaseDate").take(4)
-                    val genre = item.optString("primaryGenreName").ifBlank { "Electronic" }
-                    add(
-                        Song(
-                            id = "ncs-dl-$trackId",
-                            title = title,
-                            artist = artist,
-                            album = album,
-                            durationSeconds = durationSec,
-                            seedColorArgb = fallbackColorArgb(title + artist),
-                            year = year,
-                            genre = genre,
-                            artworkUrl = art,
-                            sourceTag = "NCS",
-                        ),
-                    )
-                }
-            }.distinctBy { "${it.title.lowercase()}|${it.primaryArtist.lowercase()}" }
-        }.getOrDefault(emptyList())
     }
 
     suspend fun fetchLyrics(song: Song, forceRefresh: Boolean = false): Pair<List<LyricLine>, LyricsSource> =
@@ -172,16 +74,6 @@ object MetadataRepository {
         }
 
     suspend fun fetchTrackMetadata(song: Song): SongEnrichment = withContext(Dispatchers.IO) {
-        if (!song.artworkUrl.isNullOrBlank() && song.year.isNotBlank()) {
-            return@withContext SongEnrichment(
-                album = song.album,
-                year = song.year,
-                genre = song.genre,
-                artworkUrl = song.artworkUrl,
-                metadataFetched = true,
-            )
-        }
-
         val query = encode("${song.primaryArtist} ${song.title}")
         val body = httpGet("https://itunes.apple.com/search?term=$query&entity=song&limit=6")
             ?: return@withContext SongEnrichment(metadataFetched = true)
@@ -215,7 +107,7 @@ object MetadataRepository {
                 }
             }
 
-            if (best == null) return@withContext SongEnrichment(metadataFetched = true)
+            if (best == null || bestScore < 10) return@withContext SongEnrichment(metadataFetched = true)
             val art = upgradeArtworkUrl(best.optString("artworkUrl100"))
             SongEnrichment(
                 album = best.optString("collectionName").ifBlank { null },
@@ -225,74 +117,6 @@ object MetadataRepository {
                 metadataFetched = true,
             )
         }.getOrDefault(SongEnrichment(metadataFetched = true))
-    }
-
-    suspend fun searchAlbums(query: String): List<Album> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) return@withContext emptyList()
-        val body = httpGet("https://itunes.apple.com/search?term=${encode(trimmed)}&entity=album&limit=12")
-            ?: return@withContext emptyList()
-
-        runCatching {
-            val results = JSONObject(body).optJSONArray("results") ?: return@withContext emptyList()
-            buildList {
-                for (i in 0 until results.length()) {
-                    val item = results.optJSONObject(i) ?: continue
-                    val id = item.optLong("collectionId", 0L)
-                    if (id == 0L) continue
-                    val title = item.optString("collectionName").ifBlank { continue }
-                    val artist = item.optString("artistName").ifBlank { "未知艺人" }
-                    add(
-                        Album(
-                            id = id.toString(),
-                            title = title,
-                            artist = artist,
-                            year = item.optString("releaseDate").take(4),
-                            genre = item.optString("primaryGenreName").ifBlank { "专辑" },
-                            artworkUrl = upgradeArtworkUrl(item.optString("artworkUrl100")),
-                            seedColorArgb = fallbackColorArgb(title + artist),
-                        ),
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    suspend fun fetchAlbumTracks(album: Album): List<Song> = withContext(Dispatchers.IO) {
-        if (album.tracks.isNotEmpty()) return@withContext album.tracks
-        val body = httpGet("https://itunes.apple.com/lookup?id=${encode(album.id)}&entity=song&limit=30")
-            ?: return@withContext emptyList()
-
-        runCatching {
-            val results = JSONObject(body).optJSONArray("results") ?: return@withContext emptyList()
-            buildList {
-                for (i in 0 until results.length()) {
-                    val item = results.optJSONObject(i) ?: continue
-                    if (item.optString("wrapperType") != "track") continue
-                    val trackId = item.optLong("trackId", i.toLong())
-                    val title = item.optString("trackName").ifBlank { continue }
-                    val artist = item.optString("artistName").ifBlank { album.artist }
-                    val durationSec = (item.optLong("trackTimeMillis", 180_000L) / 1000L)
-                        .toInt()
-                        .coerceIn(30, 1800)
-                    val art = upgradeArtworkUrl(item.optString("artworkUrl100")) ?: album.artworkUrl
-                    add(
-                        Song(
-                            id = "itunes-$trackId",
-                            title = title,
-                            artist = artist,
-                            album = album.title,
-                            durationSeconds = durationSec,
-                            seedColorArgb = album.seedColorArgb,
-                            year = album.year,
-                            genre = item.optString("primaryGenreName").ifBlank { album.genre },
-                            artworkUrl = art,
-                            sourceTag = "NCS",
-                        ),
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
     }
 
     suspend fun loadBitmap(url: String): Bitmap? {
@@ -310,7 +134,7 @@ object MetadataRepository {
                 val conn = (URL(safeUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 6_000
                     readTimeout = 8_000
-                    setRequestProperty("User-Agent", "MusicNCS/0.3 (Android)")
+                    setRequestProperty("User-Agent", "LocalMusic/0.4 (Android)")
                 }
                 try {
                     if (conn.responseCode !in 200..299) return@runCatching null
@@ -475,7 +299,7 @@ object MetadataRepository {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 6_000
             readTimeout = 8_000
-            setRequestProperty("User-Agent", "MusicNCS/0.3 (Android)")
+            setRequestProperty("User-Agent", "LocalMusic/0.4 (Android)")
         }
         try {
             if (conn.responseCode !in 200..299) return@runCatching null
@@ -490,17 +314,4 @@ object MetadataRepository {
 
     private fun encode(text: String): String = URLEncoder.encode(text, "UTF-8")
 
-    private fun fallbackColorArgb(seed: String): Long {
-        val palette = longArrayOf(
-            0xFFD06A38,
-            0xFF3E68B8,
-            0xFFC43B5A,
-            0xFF6B4EA8,
-            0xFF2B8C9E,
-            0xFF9448A8,
-            0xFF4B7F52,
-            0xFFC85442,
-        )
-        return palette[abs(seed.hashCode()) % palette.size]
-    }
 }

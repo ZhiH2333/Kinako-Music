@@ -37,21 +37,19 @@ data class PlayerState(
     val repeatMode: RepeatMode = RepeatMode.All,
     val favorites: Set<String> = emptySet(),
 ) : Serializable {
-    val song: Song get() = songs[index.coerceIn(songs.indices)]
+    fun currentSong(queue: List<Song>): Song =
+        if (queue.isEmpty()) placeholderSong else queue[index.coerceIn(queue.indices)]
 
-    fun currentSong(queue: List<Song> = songs): Song =
-        queue[index.coerceIn(queue.indices)]
-
-    fun select(newIndex: Int, queueSize: Int = songs.size): PlayerState {
+    fun select(newIndex: Int, queueSize: Int): PlayerState {
         if (queueSize <= 0) return this
         val clamped = newIndex.coerceIn(0, queueSize - 1)
         return if (clamped == index) this else copy(index = clamped, progress = 0f)
     }
 
-    fun previous(queueSize: Int = songs.size): PlayerState =
+    fun previous(queueSize: Int): PlayerState =
         if (queueSize <= 0) this else select((index - 1).mod(queueSize), queueSize)
 
-    fun next(queueSize: Int = songs.size, randomIndex: ((Int) -> Int)? = null): PlayerState {
+    fun next(queueSize: Int, randomIndex: ((Int) -> Int)? = null): PlayerState {
         if (queueSize <= 0) return this
         if (repeatMode == RepeatMode.Shuffle && queueSize > 1) {
             val candidate = randomIndex?.invoke(queueSize)
@@ -62,8 +60,14 @@ data class PlayerState(
         return select((index + 1) % queueSize, queueSize)
     }
 
-    fun advanceOnTrackEnd(queueSize: Int = songs.size, randomIndex: ((Int) -> Int)? = null): PlayerState =
-        if (repeatMode == RepeatMode.One) copy(progress = 0f) else next(queueSize, randomIndex)
+    fun advanceOnTrackEnd(queueSize: Int, randomIndex: ((Int) -> Int)? = null): PlayerState =
+        if (queueSize <= 0) {
+            copy(isPlaying = false, progress = 0f)
+        } else if (repeatMode == RepeatMode.One) {
+            copy(progress = 0f)
+        } else {
+            next(queueSize, randomIndex)
+        }
 
     fun togglePlayback(): PlayerState = copy(isPlaying = !isPlaying)
 

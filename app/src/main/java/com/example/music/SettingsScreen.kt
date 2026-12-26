@@ -25,8 +25,10 @@ fun SettingsScreen(
     enrichedCount: Int,
     totalCount: Int,
     fetchingAll: Boolean,
+    scanning: Boolean,
     onSettingsChange: (AppSettings) -> Unit,
     onRefreshAllMetadata: () -> Unit,
+    onRescanLibrary: () -> Unit,
 ) {
     val colors = MochiTheme.colorScheme
     val styles = MochiTheme.textStyles
@@ -97,6 +99,16 @@ fun SettingsScreen(
             }
         }
 
+        MochiListSection(header = "本地曲库") {
+            MochiListRow(
+                title = "重新扫描本地音乐",
+                subtitle = "读取设备上的音频文件，并更新歌曲、专辑与时长",
+                value = if (scanning) "扫描中" else "$totalCount 首",
+                loading = scanning,
+                onClick = if (scanning) null else onRescanLibrary,
+            )
+        }
+
         MochiListSection(header = "自动搜寻与歌词") {
             MochiListRow(
                 title = "自动搜寻专辑与封面",
@@ -110,7 +122,7 @@ fun SettingsScreen(
             )
             MochiListRow(
                 title = "自动搜寻同步歌词",
-                subtitle = "通过 LRCLIB 拉取 NCS 曲目的逐行时间戳歌词",
+                subtitle = "通过 LRCLIB 按歌名和艺人拉取逐行时间戳歌词",
                 trailing = {
                     MochiSwitch(
                         checked = settings.autoFetchLyrics,
@@ -130,7 +142,9 @@ fun SettingsScreen(
         MochiListSection(header = "关于") {
             MochiListRow(title = "界面组件", value = "Mochi Compose 0.7.0")
             MochiListRow(title = "歌词数据源", value = "LRCLIB")
-            MochiListRow(title = "专辑数据源", value = "iTunes Search")
+            MochiListRow(title = "播放引擎", value = "Media3")
+            MochiListRow(title = "曲库来源", value = "本机音频")
+            MochiListRow(title = "封面补全", value = "内嵌封面，其次 iTunes")
         }
     }
 }

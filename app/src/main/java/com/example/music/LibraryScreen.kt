@@ -55,11 +55,14 @@ fun LibraryScreen(
     enrichments: Map<String, SongEnrichment>,
     bitmaps: Map<String, Bitmap>,
     fetchingAll: Boolean,
+    scanning: Boolean,
+    permissionGranted: Boolean,
     onSelectSong: (Int) -> Unit,
     onOpenLyricsNow: () -> Unit,
-    onOpenNcsDownload: (String) -> Unit,
     onOpenAlbum: (Album) -> Unit,
     onRefreshAllMetadata: () -> Unit,
+    onRequestPermission: () -> Unit,
+    onRescan: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filterIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -104,16 +107,12 @@ fun LibraryScreen(
             MochiSearchBar(
                 query = query,
                 onQueryChange = { query = it },
-                placeholder = "搜索曲库歌曲、歌手，或回车搜寻 NCS",
-                onSearch = {
-                    if (query.isNotBlank()) {
-                        onOpenNcsDownload(query.trim())
-                    }
-                },
+                placeholder = "搜索本机歌曲、歌手或专辑",
+                onSearch = {},
             )
         },
     ) {
-        if (query.isBlank()) {
+        if (query.isBlank() && queue.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -143,7 +142,7 @@ fun LibraryScreen(
                             text = when {
                                 currentEnrichment?.lyricsSource == LyricsSource.OnlineSynced -> "NOW PLAYING  同步歌词"
                                 player.isPlaying -> "NOW PLAYING  正在播放"
-                                else -> "SPOTLIGHT  NCS 精选"
+                                else -> "SPOTLIGHT  本地曲库"
                             },
                             style = styles.labelSmall.copy(
                                 fontSize = 10.5.sp,
@@ -207,12 +206,12 @@ fun LibraryScreen(
                             .clip(MochiCapsule)
                             .background(colors.surfaceContainerHighest)
                             .semantics { role = Role.Button }
-                            .clickable { onOpenNcsDownload("") }
+                            .clickable(onClick = onRescan)
                             .padding(vertical = 9.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "下载更多 NCS",
+                            text = if (scanning) "正在扫描" else "重新扫描",
                             style = styles.labelMedium.copy(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -334,7 +333,7 @@ fun LibraryScreen(
                 1 -> "人声单曲"
                 2 -> "纯音乐"
                 3 -> "收藏歌曲"
-                else -> "NCS 曲库"
+                else -> "本地曲库"
             },
             trailing = "共 ${visibleSongs.size} 首",
         )
@@ -349,20 +348,29 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = if (filterIndex == 3) "还没有收藏任何歌曲" else "当前筛选下暂无歌曲",
+                        text = when {
+                            !permissionGranted -> "需要读取本机音乐"
+                            scanning -> "正在扫描本地音乐"
+                            queue.isEmpty() -> "曲库里还没有歌曲"
+                            filterIndex == 3 -> "还没有收藏任何歌曲"
+                            query.isNotBlank() -> "没有匹配「$query」的歌曲"
+                            else -> "当前筛选下暂无歌曲"
+                        },
                         style = styles.titleMedium.copy(fontWeight = FontWeight.Bold),
                     )
                     Text(
-                        text = if (query.isNotBlank()) {
-                            "可直接搜寻并下载「$query」加入本地 NCS 曲库"
-                        } else {
-                            "可点击下方按钮搜索并下载更多 NCS 歌曲与同步歌词"
+                        text = when {
+                            !permissionGranted -> "允许访问音频后，播放器会扫描设备上的歌曲并直接播放。"
+                            queue.isEmpty() -> "把音频文件放到设备的音乐文件夹，然后重新扫描。"
+                            else -> "换一个关键词，或切回全部歌曲。"
                         },
                         style = styles.footnote,
                         color = colors.onSurfaceVariant,
                     )
-                    MochiButton(onClick = { onOpenNcsDownload(query.trim()) }) {
-                        Text("搜寻并下载 NCS 歌曲")
+                    MochiButton(
+                        onClick = if (permissionGranted) onRescan else onRequestPermission,
+                    ) {
+                        Text(if (permissionGranted) "重新扫描本地音乐" else "允许访问音乐")
                     }
                 }
             }

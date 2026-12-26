@@ -388,7 +388,7 @@ fun PlayerScreen(
                                     .padding(horizontal = 8.dp, vertical = 2.dp),
                             ) {
                                 Text(
-                                    text = if (song.hasVocals) "NCS 人声" else "NCS 纯音乐",
+                                    text = if (song.hasVocals) "本地曲目" else "纯音乐",
                                     style = styles.labelSmall.copy(
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
@@ -684,7 +684,7 @@ fun PlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "NCS 曲目与歌词",
+                    text = "曲目与歌词",
                     style = styles.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
