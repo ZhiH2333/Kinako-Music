@@ -130,12 +130,23 @@ private const val SourceSettings = "settings"
 class MainActivity : ComponentActivity() {
     internal val incomingUri = mutableStateOf<String?>(null)
     internal val incomingAutoplay = mutableStateOf(false)
+    internal val uiForeground = mutableStateOf(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         mochiEnableEdgeToEdge()
         super.onCreate(savedInstanceState)
         handleIncomingIntent(intent)
         setContent { MusicApp() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        uiForeground.value = true
+    }
+
+    override fun onStop() {
+        uiForeground.value = false
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -180,8 +191,13 @@ private fun MusicApp() {
     val settingsStore = app.settingsStore
     val listenStore = remember { ListenStore(context) }
     val settings by settingsStore.settings.collectAsStateWithLifecycle(AppSettings())
+    val activity = context as? MainActivity
+    LaunchedEffect(settings.uiLanguage) {
+        activity?.let { LocaleController.apply(it, settings.uiLanguage) }
+    }
     var visualMode by rememberSaveable { mutableStateOf(settings.defaultVisualMode) }
     var visualModeReady by rememberSaveable { mutableStateOf(false) }
+    val uiForeground = (context as? MainActivity)?.uiForeground?.value ?: true
     LaunchedEffect(settings.defaultVisualMode) {
         if (!visualModeReady) {
             visualMode = settings.defaultVisualMode
@@ -238,8 +254,8 @@ private fun MusicApp() {
     var lyricsToolsOpen by remember { mutableStateOf(false) }
     var snapshotText by remember { mutableStateOf("") }
     var snapshotName by remember { mutableStateOf("") }
-    var ncsBookmarks by remember { mutableStateOf(loadNcsBookmarks(context)) }
-    var rejectedRecommend by remember { mutableStateOf(loadRejectedRecommend(context)) }
+    var ncsBookmarks by remember { mutableStateOf(NcsBookmarkStore.load(context)) }
+    var rejectedRecommend by remember { mutableStateOf(RecommendRejectStore.load(context)) }
     val albumSheetState = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     val toast = rememberMochiToastState()
     val scope = rememberCoroutineScope()
@@ -252,6 +268,13 @@ private fun MusicApp() {
     DisposableEffect(playback) {
         playback.connect()
         onDispose { playback.release() }
+    }
+
+    LaunchedEffect(visualMode, uiForeground, settings.visualizer) {
+        playback.setSpectrumEnabled(
+            enabled = visualMode == PlayerVisualMode.Spectrum && settings.visualizer,
+            foreground = uiForeground,
+        )
     }
 
     LaunchedEffect(Unit) {
@@ -438,6 +461,7 @@ private fun MusicApp() {
         settings.crossfadeMs,
         settings.parametricEq,
         settings.dspOrder,
+        settings.visualizer,
     ) {
         playback.applyAudioSettings()
     }
@@ -767,7 +791,10 @@ private fun MusicApp() {
             visualMode = visualMode,
             onVisualModeChange = {
                 visualMode = it
-                playback.setSpectrumEnabled(it == PlayerVisualMode.Spectrum)
+                playback.setSpectrumEnabled(
+                    enabled = it == PlayerVisualMode.Spectrum,
+                    foreground = (context as? MainActivity)?.uiForeground?.value != false,
+                )
             },
             onCollapse = onCollapse,
             onPrevious = { playback.skipPrevious() },
@@ -933,15 +960,15 @@ private fun MusicApp() {
                                 title = title,
                                 url = url,
                             )
-                            saveNcsBookmarks(context, ncsBookmarks)
+                            NcsBookmarkStore.save(context, ncsBookmarks)
                         },
                         onReject = { id ->
                             rejectedRecommend = rejectedRecommend + id
-                            saveRejectedRecommend(context, rejectedRecommend)
+                            RecommendRejectStore.save(context, rejectedRecommend)
                         },
                         onResetCuration = {
                             rejectedRecommend = emptySet()
-                            saveRejectedRecommend(context, rejectedRecommend)
+                            RecommendRejectStore.save(context, rejectedRecommend)
                         },
                     )
                     lyricsToolsOpen -> ui.feice.mochi.navigation.MochiCompactTitleScaffold(
@@ -1889,49 +1916,4 @@ private fun MiniPlayerAccessory(
             }
         }
     }
-}
-
-private fun loadNcsBookmarks(context: android.content.Context): List<com.example.music.providers.NcsBookmark> {
-    val file = java.io.File(context.filesDir, "ncs-bookmarks.json")
-    if (!file.exists()) return emptyList()
-    return runCatching {
-        val array = org.json.JSONArray(file.readText())
-        buildList {
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                add(
-                    com.example.music.providers.NcsBookmark(
-                        id = obj.optString("id"),
-                        title = obj.optString("title"),
-                        url = obj.optString("url"),
-                        localTrackId = obj.optString("localTrackId").ifBlank { null },
-                    ),
-                )
-            }
-        }
-    }.getOrDefault(emptyList())
-}
-
-private fun saveNcsBookmarks(context: android.content.Context, bookmarks: List<com.example.music.providers.NcsBookmark>) {
-    val array = org.json.JSONArray()
-    bookmarks.forEach { bookmark ->
-        array.put(
-            org.json.JSONObject()
-                .put("id", bookmark.id)
-                .put("title", bookmark.title)
-                .put("url", bookmark.url)
-                .put("localTrackId", bookmark.localTrackId ?: ""),
-        )
-    }
-    java.io.File(context.filesDir, "ncs-bookmarks.json").writeText(array.toString())
-}
-
-private fun loadRejectedRecommend(context: android.content.Context): Set<String> {
-    val file = java.io.File(context.filesDir, "recommend-rejected.txt")
-    if (!file.exists()) return emptySet()
-    return file.readLines().filter { it.isNotBlank() }.toSet()
-}
-
-private fun saveRejectedRecommend(context: android.content.Context, ids: Set<String>) {
-    java.io.File(context.filesDir, "recommend-rejected.txt").writeText(ids.joinToString("\n"))
 }
