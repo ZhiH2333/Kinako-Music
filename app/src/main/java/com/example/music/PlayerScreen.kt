@@ -161,7 +161,7 @@ fun PlayerScreen(
     onOpenAudioInfo: () -> Unit = {},
     globalOffsetMs: Long = 0L,
     trackOffsetMs: Long = 0L,
-    sourceLabel: String = "正在播放",
+    sourceLabel: String = stringResource(R.string.now_playing),
     onOpenLyricsTools: () -> Unit = {},
     spectrumCapturing: Boolean = false,
     spectrumReason: String = "",
@@ -174,13 +174,18 @@ fun PlayerScreen(
     val practiceSheet = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     var menuOpen by remember { mutableStateOf(false) }
     var ratingOpen by remember { mutableStateOf(false) }
-    val menuItems = remember {
+    val labels = listOf(
+        stringResource(R.string.player_append), stringResource(R.string.player_next),
+        stringResource(R.string.player_practice), stringResource(R.string.player_speed),
+        stringResource(R.string.player_rate),
+    )
+    val menuItems = remember(labels) {
         persistentListOf(
-            MochiItem("加入播放队列", icon = { tint -> MochiLucideIcon("list-music", tint = tint) }),
-            MochiItem("下一首播放", icon = { tint -> MochiLucideIcon("list-plus", tint = tint) }),
-            MochiItem("书签与练习", icon = { tint -> MochiLucideIcon("bookmark", tint = tint) }),
-            MochiItem("睡眠定时", icon = { tint -> MochiLucideIcon("moon", tint = tint) }),
-            MochiItem("歌曲资料", icon = { tint -> MochiLucideIcon("info", tint = tint) }),
+            MochiItem(labels[0], icon = { tint -> MochiLucideIcon("list-music", tint = tint) }),
+            MochiItem(labels[1], icon = { tint -> MochiLucideIcon("list-plus", tint = tint) }),
+            MochiItem(labels[2], icon = { tint -> MochiLucideIcon("bookmark", tint = tint) }),
+            MochiItem(labels[3], icon = { tint -> MochiLucideIcon("timer", tint = tint) }),
+            MochiItem(labels[4], icon = { tint -> MochiLucideIcon("star", tint = tint) }),
         )
     }
 
@@ -230,7 +235,15 @@ fun PlayerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (Build.VERSION.SDK_INT >= 31) 0.42f else 0.58f)),
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.47f),
+                                Color.Black.copy(alpha = if (lyricsMode) 0.68f else 0.52f),
+                                Color(0xED0D1017),
+                            ),
+                        ),
+                    ),
             )
         } else {
             FluidGradientBackground(
@@ -243,6 +256,8 @@ fun PlayerScreen(
 
         Column(
             modifier = Modifier
+                .align(Alignment.Center)
+                .widthIn(max = 560.dp)
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
@@ -280,6 +295,11 @@ fun PlayerScreen(
                 )
 
                 MochiIconDropdown(
+                    modifier = Modifier.background(Color.White.copy(alpha = 0.14f), CircleShape),
+                    colors = ui.feice.mochi.basic.MochiDropdownDefaults.iconDropdownColors(
+                        buttonColor = Color.Transparent,
+                        buttonContentColor = Color.White,
+                    ),
                     expanded = menuOpen,
                     onExpandedChange = { menuOpen = it },
                     items = menuItems,
@@ -360,8 +380,7 @@ fun PlayerScreen(
                                     cornerRadius = 16.dp,
                                     iconSize = 84.dp,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 0.dp)
+                                        .padding(vertical = 8.dp)
                                         .aspectRatio(1f)
                                         .graphicsLayerScale(artScale)
                                         .mochiNavSharedElement(
@@ -562,7 +581,7 @@ fun PlayerScreen(
                     )
                     if (lyricsMode) {
                         Text(
-                            text = "歌词工具",
+                            text = stringResource(R.string.lyrics_tools),
                             color = Color.White.copy(alpha = 0.82f),
                             modifier = Modifier
                                 .clickable(onClick = onOpenLyricsTools)
@@ -589,7 +608,7 @@ fun PlayerScreen(
             MochiLazySheetScaffold(
                 header = {
                     MochiSheetHeader(
-                        title = "播放队列",
+                        title = stringResource(R.string.player_queue),
                         actions = {
                             MochiIconButton(onClick = onSaveQueue, size = 44.dp) {
                                 MochiLucideIcon("save", size = 18.dp, contentDescription = "保存队列为播放列表")
@@ -653,7 +672,7 @@ fun PlayerScreen(
             MochiLazySheetScaffold(
                 header = {
                     MochiSheetHeader(
-                        title = "书签与练习",
+                        title = stringResource(R.string.player_practice),
                         actions = {
                             MochiIconButton(onClick = { practiceSheet.hide() }, size = 44.dp) {
                                 MochiLucideIcon("x", size = 18.dp, contentDescription = "关闭练习")
@@ -665,17 +684,21 @@ fun PlayerScreen(
                 item {
                     MochiListSection(footer = "点书签只跳转一次。A 点与 B 点必须按时间顺序。") {
                         MochiListRow(
-                            title = "添加当前书签",
+                            title = stringResource(R.string.player_add_bookmark),
                             subtitle = formatTimeMs(currentMs),
                             onClick = onBookmark,
                         )
                         MochiListRow(
                             title = "A-B 练习",
-                            subtitle = "第一次标记 A，第二次标记 B",
+                            subtitle = when {
+                                state.abEndMs != null -> stringResource(R.string.player_stop_loop)
+                                state.abStartMs != null -> stringResource(R.string.player_set_end, formatTimeMs(state.abStartMs))
+                                else -> stringResource(R.string.player_set_start)
+                            },
                             onClick = onToggleAb,
                         )
                     }
-                    MochiListSection(header = "本书签") {
+                    MochiListSection(header = stringResource(R.string.player_bookmarks)) {
                         if (bookmarks.isEmpty()) {
                             MochiListRow(title = "还没有书签", subtitle = "播放到想练的位置后添加")
                         } else {
@@ -772,6 +795,7 @@ private fun KaraokeLyricText(
     focused: Boolean,
 ) {
     val style = TextStyle(
+        fontFamily = kinakoRound,
         fontSize = fontSize.sp,
         fontWeight = FontWeight.Bold,
         lineHeight = (fontSize * 1.22f).sp,
@@ -937,6 +961,7 @@ private fun LyricLineRow(
                 Text(
                     text = translation,
                     style = TextStyle(
+                        fontFamily = kinakoRound,
                         fontSize = translationSize.sp,
                         fontWeight = FontWeight.Medium,
                         lineHeight = (translationSize * 1.28f).sp,
@@ -1243,18 +1268,28 @@ private fun SpectrumStage(capturing: Boolean, reason: String) {
             tick += 1
         }
     }
-    val frame = remember(tick) { com.example.music.playback.SpectrumStore.latest }
+    val frame = remember(tick, capturing) { if (capturing) com.example.music.playback.SpectrumStore.latest else null }
     androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
         val bands = frame?.bandsDb
         if (bands == null || frame.silent) {
             return@Canvas
         }
-        val gap = 4.dp.toPx()
+        if (bands.isEmpty()) return@Canvas
+        val gap = minOf(4.dp.toPx(), size.width / (bands.size * 3f))
         val width = ((size.width - gap * (bands.size - 1)) / bands.size).coerceAtLeast(2f)
         bands.forEachIndexed { index, db ->
             val norm = ((db - com.example.music.audio.SpectrumAnalyzer.FLOOR_DB) /
                 (0f - com.example.music.audio.SpectrumAnalyzer.FLOOR_DB)).coerceIn(0f, 1f)
             val barHeight = size.height * norm
+            val peak = frame.peaksDb.getOrNull(index) ?: db
+            if (peak > db + 1f) {
+                val peakY = size.height * (peak / com.example.music.audio.SpectrumAnalyzer.FLOOR_DB).coerceIn(0f, 1f)
+                drawRect(
+                    color = Color.White.copy(alpha = .64f),
+                    topLeft = androidx.compose.ui.geometry.Offset(index * (width + gap), peakY),
+                    size = androidx.compose.ui.geometry.Size(width, 2.dp.toPx()),
+                )
+            }
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.88f),
                 topLeft = androidx.compose.ui.geometry.Offset(index * (width + gap), size.height - barHeight),
@@ -1265,7 +1300,7 @@ private fun SpectrumStage(capturing: Boolean, reason: String) {
     }
     if (frame == null) {
         Text(
-            if (capturing) "正在读取本机解码 PCM…" else reason.ifBlank { "当前输出无法观察 PCM，频谱不可用" },
+            if (capturing) stringResource(R.string.spectrum_reading) else reason.ifBlank { stringResource(R.string.spectrum_unavailable) },
             color = Color.White.copy(alpha = 0.8f),
             modifier = Modifier.padding(16.dp),
         )

@@ -20,6 +20,10 @@ import com.example.music.shared.MatchCandidate
 import com.example.music.shared.PlaylistSnapshotParser
 import com.example.music.shared.ProviderSearchPage
 import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.basic.MochiButtonDefaults
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.list.MochiListRow
@@ -56,8 +60,13 @@ fun DiscoveryScreen(
         )
     }
     LaunchedEffect(query, registry) {
-        pages = if (query.isBlank()) emptyList() else registry.searchAll(query)
+        pages = emptyList()
+        if (discoveryEnabled && query.isNotBlank()) {
+            kotlinx.coroutines.delay(180)
+            pages = registry.searchAll(query.trim())
+        }
     }
+    val byId = remember(songs) { songs.associateBy { it.id } }
     val shelves = remember(songs, rejectedIds) {
         LocalCuration.shelves(
             songs.map {
@@ -75,10 +84,10 @@ fun DiscoveryScreen(
         )
     }
     MochiCompactTitleScaffold(title = "探索", navigationIcon = { MochiBackButton(onClick = onBack) }) {
-        MochiListSection(header = stringResource(R.string.discovery_search), footer = stringResource(R.string.discovery_offline)) {
+        if (discoveryEnabled) MochiListSection(header = stringResource(R.string.discovery_search), footer = stringResource(R.string.discovery_offline)) {
             MochiTextField(value = query, onValueChange = { query = it }, placeholder = stringResource(R.string.discovery_search_hint))
         }
-        pages.forEach { page ->
+        if (discoveryEnabled) pages.forEach { page ->
             MochiListSection(header = page.sourceInstanceId) {
                 if (page.error != null) {
                     MochiListRow(title = page.error ?: "来源失败")
@@ -106,13 +115,21 @@ fun DiscoveryScreen(
         shelves.forEach { (title, items) ->
             MochiListSection(header = title) {
                 items.forEach { item ->
-                    val song = songs.firstOrNull { it.id == item.song.id } ?: return@forEach
+                    val song = byId[item.song.id] ?: return@forEach
                     MochiListRow(
                         title = song.title,
-                        subtitle = item.reason,
+                        subtitle = listOf(song.artist, item.reason).filter { it.isNotBlank() }.joinToString(" · "),
                         onClick = { onPlayLocal(song) },
+                        trailing = {
+                            MochiIconButton(
+                                onClick = { onReject(song.id) },
+                                colors = MochiButtonDefaults.colors(MochiButtonStyle.Text),
+                                size = 44.dp,
+                            ) {
+                                MochiLucideIcon("minus", size = 18.dp, contentDescription = "减少推荐 · ${song.title}")
+                            }
+                        },
                     )
-                    MochiListRow(title = "减少推荐", onClick = { onReject(song.id) })
                 }
             }
         }

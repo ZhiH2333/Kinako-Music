@@ -1,5 +1,12 @@
 package com.example.music
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.key
+import kotlin.math.roundToInt
+import ui.feice.mochi.list.MochiListDefaults
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,7 +31,7 @@ import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiCompactTitleScaffold
 
 private val PaletteLabels = persistentListOf("灵动", "鲜明", "克制")
-private val DefaultModeLabels = persistentListOf("封面", "歌词")
+private val DefaultModeLabels = persistentListOf("封面", "歌词", "频谱")
 private val ThemeLabels = persistentListOf("深色", "浅色", "跟随系统")
 private val ChannelLabels = persistentListOf("立体声", "单声道")
 private val EqPresetLabels = persistentListOf("平坦", "流行", "摇滚", "人声", "低音", "自定义")
@@ -80,7 +87,9 @@ fun SettingsScreen(
         SettingsPage.Privacy -> stringResource(R.string.settings_privacy)
         SettingsPage.About -> stringResource(R.string.settings_about)
     }
+    BackHandler(enabled = current != SettingsPage.Home) { page = SettingsPage.Home.ordinal }
     MochiCompactTitleScaffold(
+        scrollState = key(current) { rememberScrollState() },
         title = title,
         navigationIcon = {
             MochiBackButton(onClick = {
@@ -98,22 +107,24 @@ fun SettingsScreen(
             },
             label = "settingsPage",
         ) { pageState ->
-            when (pageState) {
-                SettingsPage.Home -> SettingsHome(
-                    onOpen = { page = it.ordinal },
-                )
-                SettingsPage.Appearance -> AppearancePage(settings, onSettingsChange)
-                SettingsPage.Playback -> PlaybackPage(settings, onSettingsChange, onSleep, onSleepSongs, onScheduleAlarm, sleepRemainingMs)
-                SettingsPage.Audio -> AudioPage(settings, onSettingsChange, outputs, audioPath, onScanLoudness)
-                SettingsPage.Lyrics -> LyricsPage(settings, onSettingsChange, enrichedCount, totalCount, fetchingAll, onRefreshAllMetadata)
-                SettingsPage.Library -> LibraryPage(
-                    settings, onSettingsChange,
-                    scanning, totalCount, missingCount, duplicateCount,
-                    onRescanLibrary, onAddFolder, onOpenBrowse, onOpenMissing, onOpenDuplicates, onBackup, onRestore, onOpenTools,
-                )
-                SettingsPage.Network -> NetworkPage(settings, onSettingsChange, onAddNas, onScanDlna)
-                SettingsPage.Privacy -> PrivacyPage(settings, onSettingsChange, onOpenStats, onTogglePin)
-                SettingsPage.About -> AboutPage()
+            Column(verticalArrangement = Arrangement.spacedBy(MochiListDefaults.SectionSpacing)) {
+                when (pageState) {
+                    SettingsPage.Home -> SettingsHome(
+                        onOpen = { page = it.ordinal },
+                    )
+                    SettingsPage.Appearance -> AppearancePage(settings, onSettingsChange)
+                    SettingsPage.Playback -> PlaybackPage(settings, onSettingsChange, onSleep, onSleepSongs, onScheduleAlarm, sleepRemainingMs)
+                    SettingsPage.Audio -> AudioPage(settings, onSettingsChange, outputs, audioPath, onScanLoudness)
+                    SettingsPage.Lyrics -> LyricsPage(settings, onSettingsChange, enrichedCount, totalCount, fetchingAll, onRefreshAllMetadata)
+                    SettingsPage.Library -> LibraryPage(
+                        settings, onSettingsChange,
+                        scanning, totalCount, missingCount, duplicateCount,
+                        onRescanLibrary, onAddFolder, onOpenBrowse, onOpenMissing, onOpenDuplicates, onBackup, onRestore, onOpenTools,
+                    )
+                    SettingsPage.Network -> NetworkPage(settings, onSettingsChange, onAddNas, onScanDlna)
+                    SettingsPage.Privacy -> PrivacyPage(settings, onSettingsChange, onOpenStats, onTogglePin)
+                    SettingsPage.About -> AboutPage()
+                }
             }
         }
     }
@@ -122,6 +133,16 @@ fun SettingsScreen(
 @Composable
 private fun SettingsHome(onOpen: (SettingsPage) -> Unit) {
     var query by rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    val keywords = mapOf(
+        SettingsPage.Appearance to "主题 主題 外观 外觀 语言 語言 封面 动态 動態 深色 浅色 玻璃 theme language cover motion",
+        SettingsPage.Playback to "睡眠 定时 定時 速度 倍速 变调 變調 半音 交叉淡化 跳过静音 断点续播 sleep timer pitch speed crossfade",
+        SettingsPage.Audio to "均衡器 声道 聲道 响度 響度 单声道 單聲道 EQ USB DSD replaygain mono",
+        SettingsPage.Lyrics to "偏移 搜索 搜尋 同步 锁屏 鎖屏 悬浮 浮動 省流量 歌词 歌詞 offset sync lyrics",
+        SettingsPage.Library to "扫描 掃描 重复 重複 备份 備份 文件夹 資料夾 scan duplicate backup",
+        SettingsPage.Network to "发现 探索 NAS DLNA cast musicbrainz discovery",
+        SettingsPage.Privacy to "频谱 頻譜 可视化 視覺化 统计 統計 应用锁 應用鎖 PIN HTTP API spectrum visualizer",
+    )
+    val term = query.trim()
     val rows = listOf(
         stringResource(R.string.settings_appearance) to SettingsPage.Appearance,
         stringResource(R.string.settings_playback) to SettingsPage.Playback,
@@ -131,13 +152,15 @@ private fun SettingsHome(onOpen: (SettingsPage) -> Unit) {
         stringResource(R.string.settings_network) to SettingsPage.Network,
         stringResource(R.string.settings_privacy) to SettingsPage.Privacy,
         stringResource(R.string.settings_about) to SettingsPage.About,
-    ).filter { query.isBlank() || it.first.contains(query, ignoreCase = true) }
+    ).filter { term.isEmpty() || it.first.contains(term, ignoreCase = true) ||
+        keywords[it.second].orEmpty().contains(term, ignoreCase = true) }
     ui.feice.mochi.basic.MochiTextField(
         value = query,
         onValueChange = { query = it },
         placeholder = stringResource(R.string.settings_search),
     )
     MochiListSection {
+        if (rows.isEmpty()) MochiListRow(title = stringResource(R.string.settings_no_matches))
         rows.forEach { (title, page) ->
             MochiListRow(title = title, chevron = true, onClick = { onOpen(page) })
         }
@@ -241,10 +264,10 @@ private fun PlaybackPage(
             valueText = "${"%.2f".format(settings.playbackSpeed)}x",
         )
         MochiListSliderRow(
-            value = ((settings.playbackPitch - 0.5f) / 1.5f).coerceIn(0f, 1f),
-            onValueChange = { onSettingsChange(settings.copy(playbackPitch = 0.5f + it * 1.5f)) },
-            title = "变调",
-            valueText = "${"%.2f".format(settings.playbackPitch)}x",
+            value = (pitchSteps(settings.playbackPitch) + 12) / 24f,
+            onValueChange = { onSettingsChange(settings.copy(playbackPitch = pitchRatio((it * 24).roundToInt() - 12))) },
+            title = stringResource(R.string.settings_pitch),
+            valueText = stringResource(R.string.settings_steps, pitchSteps(settings.playbackPitch)),
         )
     }
     MochiListSection(header = "睡眠定时", footer = if (sleepRemainingMs > 0) "剩余 ${sleepRemainingMs / 60_000} 分钟" else "到时暂停播放。") {

@@ -64,4 +64,15 @@
         <item quantity="one">%d song</item>
         <item quantity="other">%d songs</item>
     </plurals>
+    <string name="player_append">Add to queue</string>
+    <string name="player_next">Play next</string>
+    <string name="player_speed">Cycle playback speed</string>
+    <string name="player_rate">Rate song</string>
+    <string name="player_bookmarks">Track bookmarks</string>
+    <string name="player_stop_loop">Stop A–B loop</string>
+    <string name="player_set_end">A · %1$s · Tap to mark B</string>
+    <string name="player_set_start">Tap to mark A</string>
+    <string name="settings_no_matches">No matching settings</string>
+    <string name="settings_pitch">Pitch</string>
+    <string name="settings_steps">%+d st</string>
 </resources>

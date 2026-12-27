@@ -231,8 +231,7 @@ private fun MusicApp() {
     var nasUrl by rememberSaveable { mutableStateOf("") }
     var nasUser by rememberSaveable { mutableStateOf("") }
     var nasPassword by rememberSaveable { mutableStateOf("") }
-    var abArmed by remember { mutableStateOf(false) }
-    var abStart by remember { mutableStateOf<Long?>(null) }
+    var bookmarkRevision by remember { mutableStateOf(0) }
     var playlistPairs by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var missingCount by remember { mutableIntStateOf(0) }
     var duplicateCount by remember { mutableIntStateOf(0) }
@@ -268,13 +267,6 @@ private fun MusicApp() {
     DisposableEffect(playback) {
         playback.connect()
         onDispose { playback.release() }
-    }
-
-    LaunchedEffect(visualMode, uiForeground, settings.visualizer) {
-        playback.setSpectrumEnabled(
-            enabled = visualMode == PlayerVisualMode.Spectrum && settings.visualizer,
-            foreground = uiForeground,
-        )
     }
 
     LaunchedEffect(Unit) {
@@ -482,12 +474,15 @@ private fun MusicApp() {
     val currentSong = playbackState.currentId?.let { id -> libraryById[id] }
         ?: queue.getOrNull(playbackState.index)
         ?: placeholderSong
-    LaunchedEffect(currentSong.id) {
+    var abStart by remember(playbackState.currentEntryId) { mutableStateOf<Long?>(null) }
+    var abEnd by remember(playbackState.currentEntryId) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(currentSong.id, bookmarkRevision) {
         bookmarkRows = if (currentSong.id == placeholderSong.id) emptyList() else {
             repository.bookmarks(currentSong.id).map { it.positionMs to it.label }
         }
     }
     val player = PlayerState(
+        abStartMs = abStart, abEndMs = abEnd,
         index = playbackState.index.coerceIn(0, (queue.size - 1).coerceAtLeast(0)),
         isPlaying = playbackState.isPlaying,
         progress = if (playbackState.durationMs > 0) {
@@ -737,7 +732,7 @@ private fun MusicApp() {
     val materials = if (settings.glassMaterials) mochiGlassMaterials() else MochiMaterials()
 
     if (settings.pinEnabled && !unlocked) {
-        MochiTheme(colors = darkColorScheme(keyColor = Color(0xFF4A7D6B), style = settings.palette.style, pureBlackDark = true)) {
+        MochiTheme(textStyles = kinakoType, colors = darkColorScheme(keyColor = Color(0xFF4A7D6B), style = settings.palette.style, pureBlackDark = true)) {
             PinGate(
                 value = pinInput,
                 onValueChange = { pinInput = it },
@@ -782,6 +777,14 @@ private fun MusicApp() {
     }
 
     fun playerScreen(onCollapse: () -> Unit) = @Composable {
+        // The player can be a route or a permanent pane. Capture only while composed.
+        val wantsSpectrum = visualMode == PlayerVisualMode.Spectrum && settings.visualizer
+        LaunchedEffect(wantsSpectrum, uiForeground, playbackState.connected) {
+            playback.setSpectrumEnabled(wantsSpectrum, uiForeground)
+        }
+        DisposableEffect(playback) {
+            onDispose { playback.setSpectrumEnabled(false, false) }
+        }
         PlayerScreen(
             state = player,
             queue = queue,
@@ -789,13 +792,7 @@ private fun MusicApp() {
             bitmap = bitmaps[currentSong.id],
             accentColor = currentAccent,
             visualMode = visualMode,
-            onVisualModeChange = {
-                visualMode = it
-                playback.setSpectrumEnabled(
-                    enabled = it == PlayerVisualMode.Spectrum,
-                    foreground = (context as? MainActivity)?.uiForeground?.value != false,
-                )
-            },
+            onVisualModeChange = { visualMode = it },
             onCollapse = onCollapse,
             onPrevious = { playback.skipPrevious() },
             onToggle = { playback.toggle() },
@@ -833,8 +830,8 @@ private fun MusicApp() {
             onSeekBookmark = { playback.seekToMs(it) },
             globalOffsetMs = settings.lyricsOffsetMs,
             trackOffsetMs = currentSong.lyricsOffsetMs,
-            sourceLabel = currentSong.album.ifBlank { "正在播放" },
-            spectrumCapturing = visualMode == PlayerVisualMode.Spectrum && playbackState.isPlaying && settings.visualizer,
+            sourceLabel = currentSong.album.ifBlank { androidx.compose.ui.res.stringResource(R.string.now_playing) },
+            spectrumCapturing = wantsSpectrum && uiForeground && playbackState.isPlaying,
             spectrumReason = when {
                 !settings.visualizer -> "频谱已在设置中关闭"
                 !playbackState.isPlaying -> "暂停或缓冲时不捕获 PCM"
@@ -858,25 +855,28 @@ private fun MusicApp() {
                 }
             },
             onBookmark = {
+                val position = playbackState.positionMs
                 scope.launch {
-                    repository.addBookmark(currentSong.id, playbackState.positionMs, formatTimeMs(playbackState.positionMs))
+                    repository.addBookmark(currentSong.id, position, formatTimeMs(position))
+                    bookmarkRevision++
                     toast.show("已添加书签")
                 }
             },
             onToggleAb = {
-                if (!abArmed) {
-                    abStart = playbackState.positionMs
-                    abArmed = true
-                    toast.show("已标记 A 点，再次点击设置 B 点")
-                } else {
-                    val end = playbackState.positionMs
-                    if (abStart == null || end <= abStart!!) {
-                        toast.show("B 点必须晚于 A 点")
-                    } else {
-                        playback.setAbLoop(abStart, end)
-                        toast.show("A-B 循环已开启")
+                val start = abStart
+                val position = playbackState.positionMs
+                when {
+                    abEnd != null -> {
+                        playback.setAbLoop(null, null)
+                        abStart = null
+                        abEnd = null
                     }
-                    abArmed = false
+                    start == null -> abStart = position
+                    position <= start -> toast.show("B 点必须晚于 A 点")
+                    else -> {
+                        playback.setAbLoop(start, position)
+                        abEnd = position
+                    }
                 }
             },
             onCycleSpeed = {
@@ -917,7 +917,7 @@ private fun MusicApp() {
         )
     }
 
-    MochiTheme(colors = colorScheme, materials = materials) {
+    MochiTheme(textStyles = kinakoType, colors = colorScheme, materials = materials) {
         ProvideMochiOverscroll {
             Box(
                 modifier = Modifier
@@ -972,7 +972,7 @@ private fun MusicApp() {
                         },
                     )
                     lyricsToolsOpen -> ui.feice.mochi.navigation.MochiCompactTitleScaffold(
-                        title = "歌词工具",
+                        title = androidx.compose.ui.res.stringResource(R.string.lyrics_tools),
                         navigationIcon = { ui.feice.mochi.navigation.MochiBackButton(onClick = { lyricsToolsOpen = false }) },
                     ) {
                         ui.feice.mochi.list.MochiListSection {
