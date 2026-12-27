@@ -13,6 +13,7 @@ enum class RepeatMode(val label: String) {
 enum class PlayerVisualMode(val label: String) {
     Cover("封面"),
     Lyrics("歌词"),
+    Spectrum("频谱"),
 }
 
 enum class PaletteChoice(val label: String, val style: PaletteStyle) {
@@ -84,6 +85,15 @@ data class AppSettings(
     val hiddenFolders: String = "",
     val lockScreenLyrics: Boolean = false,
     val eqPreset: EqPreset = EqPreset.Flat,
+    val pauseAfterEachTrack: Boolean = false,
+    val replayGainAlbumMode: Boolean = false,
+    val replayGainPreampDb: Float = 0f,
+    val peakProtect: Boolean = true,
+    val parametricEq: Boolean = false,
+    val sleepEndsAtMs: Long = 0L,
+    val reduceMotion: Boolean = false,
+    val pinRelockSeconds: Int = 0,
+    val dlnaCast: Boolean = false,
 ) : Serializable
 
 data class PlayerState(

@@ -37,6 +37,8 @@ fun SongDetailScreen(
     onSaveTags: (Song) -> Unit,
     onPickCover: () -> Unit,
     onRelocate: (() -> Unit)? = null,
+    onLookupMusicBrainz: (() -> Unit)? = null,
+    musicBrainzSummary: String? = null,
 ) {
     var editing by remember(song.id) { mutableStateOf(false) }
     var title by remember(song.id) { mutableStateOf(song.title) }
@@ -121,6 +123,13 @@ fun SongDetailScreen(
                 MochiListRow(title = "播放", onClick = onPlay)
                 MochiListRow(title = "编辑标签", chevron = true, onClick = { editing = true })
                 MochiListRow(title = "更换封面", onClick = onPickCover)
+                if (onLookupMusicBrainz != null) {
+                    MochiListRow(
+                        title = "MusicBrainz 候选",
+                        subtitle = musicBrainzSummary ?: "查询后显示候选与字段差异，确认后才写入曲库",
+                        onClick = onLookupMusicBrainz,
+                    )
+                }
                 if (onRelocate != null) {
                     MochiListRow(title = "重新定位文件", onClick = onRelocate)
                 }

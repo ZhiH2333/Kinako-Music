@@ -111,9 +111,10 @@ import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.list.mochiReorderable
 import ui.feice.mochi.list.rememberMochiReorderState
+import ui.feice.mochi.navigation.mochiNavSharedElement
 import ui.feice.mochi.theme.MochiTheme
 
-private val VisualModeLabels = persistentListOf("封面", "歌词")
+private val VisualModeLabels = persistentListOf("封面", "歌词", "频谱")
 
 @Composable
 fun PlayerScreen(
@@ -149,6 +150,11 @@ fun PlayerScreen(
     onEditLyrics: () -> Unit = {},
     bookmarks: List<Pair<Long, String>> = emptyList(),
     onSeekBookmark: (Long) -> Unit = {},
+    onSeekMs: (Long) -> Unit = {},
+    artistLabel: String = "",
+    onOpenArtist: () -> Unit = {},
+    outputLabel: String = "输出未知",
+    onOpenAudioInfo: () -> Unit = {},
 ) {
     val song = state.currentSong(queue)
     val favorite = state.isFavorite(song.id)
@@ -255,7 +261,7 @@ fun PlayerScreen(
                     selectedIndex = visualMode.ordinal.coerceIn(0, VisualModeLabels.lastIndex),
                     onSelect = { onVisualModeChange(PlayerVisualMode.entries[it]) },
                     items = VisualModeLabels,
-                    modifier = Modifier.width(168.dp),
+                    modifier = Modifier.width(228.dp),
                     colors = MochiSegmentedDefaults.colors(
                         track = Color.Black.copy(alpha = 0.24f),
                         thumb = Color.White.copy(alpha = 0.24f),
@@ -345,17 +351,26 @@ fun PlayerScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            AlbumArtwork(
-                                bitmap = bitmap,
-                                seedColor = accentColor,
-                                cornerRadius = 26.dp,
-                                iconSize = 84.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth(0.92f)
-                                    .aspectRatio(1f)
-                                    .graphicsLayerScale(artScale),
-                            )
+                                AlbumArtwork(
+                                    bitmap = bitmap,
+                                    seedColor = accentColor,
+                                    cornerRadius = 16.dp,
+                                    iconSize = 84.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 0.dp)
+                                        .aspectRatio(1f)
+                                        .graphicsLayerScale(artScale)
+                                        .mochiNavSharedElement(
+                                            key = "now-art",
+                                            shape = ui.feice.mochi.shape.MochiRoundedRectangle(16.dp),
+                                        ),
+                                )
                         }
+                    }
+
+                    PlayerVisualMode.Spectrum -> {
+                        SpectrumStage()
                     }
 
                     PlayerVisualMode.Lyrics -> {
@@ -397,11 +412,12 @@ fun PlayerScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = song.artist,
+                            text = artistLabel.ifBlank { song.artist },
                             style = styles.body,
                             color = Color.White.copy(alpha = 0.82f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable(onClick = onOpenArtist),
                         )
                     }
                     Spacer(Modifier.width(12.dp))
@@ -446,7 +462,7 @@ fun PlayerScreen(
                                 .padding(horizontal = 12.dp),
                         )
                         Text(
-                            text = formatTime(song.durationSeconds),
+                            text = if (durationMs > 0L) "-${formatTime(((durationMs - currentMs).coerceAtLeast(0L) / 1000L).toInt())}" else "直播",
                             style = styles.footnote,
                             color = Color.White.copy(alpha = 0.78f),
                         )
@@ -532,6 +548,24 @@ fun PlayerScreen(
                             ),
                         ) {
                             MochiLucideIcon("list-music", size = 20.dp, contentDescription = "播放队列")
+                        }
+                    }
+                    Text(
+                        text = outputLabel,
+                        style = styles.footnote,
+                        color = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .clickable(onClick = onOpenAudioInfo)
+                            .padding(bottom = 8.dp),
+                    )
+                    if (bookmarks.isNotEmpty()) {
+                        bookmarks.take(3).forEach { (position, label) ->
+                            Text(
+                                text = "书签 $label",
+                                color = Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier.clickable { onSeekBookmark(position); onSeekMs(position) },
+                            )
                         }
                     }
                 }
@@ -1136,5 +1170,44 @@ private fun LyricsStage(
                 Text("回到当前歌词", style = MochiTheme.textStyles.labelMedium, color = Color.White.copy(alpha = 0.94f))
             }
         }
+    }
+}
+
+@Composable
+private fun SpectrumStage() {
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(33L)
+            tick += 1
+        }
+    }
+    val frame = remember(tick) { com.example.music.playback.SpectrumStore.latest }
+    val capturing = true
+    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+        val bands = frame?.bandsDb
+        if (bands == null || frame.silent) {
+            return@Canvas
+        }
+        val gap = 4.dp.toPx()
+        val width = ((size.width - gap * (bands.size - 1)) / bands.size).coerceAtLeast(2f)
+        bands.forEachIndexed { index, db ->
+            val norm = ((db - com.example.music.audio.SpectrumAnalyzer.FLOOR_DB) /
+                (0f - com.example.music.audio.SpectrumAnalyzer.FLOOR_DB)).coerceIn(0f, 1f)
+            val barHeight = size.height * norm
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.88f),
+                topLeft = androidx.compose.ui.geometry.Offset(index * (width + gap), size.height - barHeight),
+                size = androidx.compose.ui.geometry.Size(width, barHeight),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+            )
+        }
+    }
+    if (frame == null) {
+        Text(
+            if (capturing) "正在读取本机解码 PCM…" else "当前输出无法观察 PCM，频谱不可用",
+            color = Color.White.copy(alpha = 0.8f),
+            modifier = Modifier.padding(16.dp),
+        )
     }
 }

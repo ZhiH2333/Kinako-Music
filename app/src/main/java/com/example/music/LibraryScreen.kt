@@ -77,22 +77,25 @@ fun LibraryScreen(
     val styles = MochiTheme.textStyles
 
     val visibleSongs = remember(queue, query, favoritesOnly, player.favorites, enrichments, sort) {
-        val q = query.trim().lowercase()
+        val q = com.example.music.library.SearchNorm.normalize(query)
         LibrarySortLogic.sort(queue, sort).filter { song ->
             val info = enrichments[song.id]
             val title = song.title
             val artist = song.artist
             val album = info?.album ?: song.album
-            val lyrics = (info?.lyrics?.joinToString(" ") { it.text } ?: song.lyricsText).lowercase()
+            val lyrics = info?.lyrics?.joinToString(" ") { it.text } ?: song.lyricsText
             val matchesFilter = favoritesOnly == 0 || player.isFavorite(song.id)
             val matchesQuery = q.isEmpty() ||
-                title.lowercase().contains(q) ||
-                artist.lowercase().contains(q) ||
-                album.lowercase().contains(q) ||
-                song.folder.lowercase().contains(q) ||
-                song.genre.lowercase().contains(q) ||
-                lyrics.contains(q)
+                com.example.music.library.SearchNorm.score(query, title, artist, album, lyrics, song.folder + song.genre) > 0
             matchesFilter && matchesQuery
+        }.sortedByDescending { song ->
+            if (q.isEmpty()) 0 else com.example.music.library.SearchNorm.score(
+                query,
+                song.title,
+                song.artist,
+                enrichments[song.id]?.album ?: song.album,
+                enrichments[song.id]?.lyrics?.joinToString(" ") { it.text } ?: song.lyricsText,
+            )
         }
     }
     val selectedSongs = visibleSongs.filter { it.id in selectedIds }
