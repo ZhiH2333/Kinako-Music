@@ -1,5 +1,6 @@
 package com.example.music
 
+import com.example.music.shared.KaraokeFill
 import com.example.music.shared.LyricsParser
 import com.example.music.shared.LyricsTimeline
 import java.io.Serializable
@@ -110,43 +111,14 @@ fun parsePlainLyrics(raw: String, durationSeconds: Int): List<LyricLine> =
 fun activeLyricIndex(lines: List<LyricLine>, currentMs: Long): Int =
     LyricsTimeline.activeLyricIndex(lines, currentMs)
 
-fun lyricFillEndMs(line: LyricLine, nextLineTimeMs: Long): Long {
-    if (line.words.isNotEmpty()) return nextLineTimeMs.coerceAtLeast(line.timeMs + 1L)
-    val estimate = line.timeMs + (line.text.length.coerceAtLeast(1) * 220L).coerceIn(1_200L, 8_000L)
-    return minOf(nextLineTimeMs, estimate).coerceAtLeast(line.timeMs + 400L)
-}
+fun lyricFillEndMs(line: LyricLine, nextLineTimeMs: Long): Long =
+    KaraokeFill.lyricFillEndMs(line, nextLineTimeMs)
 
-fun karaokeFill(line: LyricLine, nextLineTimeMs: Long, currentMs: Long): Float {
-    val startMs = line.timeMs
-    if (currentMs <= startMs) return 0f
-    if (nextLineTimeMs <= startMs || currentMs >= nextLineTimeMs) return 1f
+fun karaokeFill(line: LyricLine, nextLineTimeMs: Long, currentMs: Long): Float =
+    KaraokeFill.fillFraction(line, nextLineTimeMs, currentMs)
 
-    val words = line.words.filter { it.text.isNotEmpty() }
-    if (words.isEmpty()) {
-        return ((currentMs - startMs).toFloat() / (nextLineTimeMs - startMs).toFloat()).coerceIn(0f, 1f)
-    }
-
-    val totalChars = words.sumOf { it.text.length }.coerceAtLeast(1)
-    var filledChars = 0f
-    for (index in words.indices) {
-        val word = words[index]
-        val wordStart = word.timeMs
-        val wordEnd = words.getOrNull(index + 1)?.timeMs ?: nextLineTimeMs
-        val length = word.text.length.toFloat()
-        if (wordEnd <= wordStart) {
-            if (currentMs >= wordStart) filledChars += length
-            continue
-        }
-        when {
-            currentMs >= wordEnd -> filledChars += length
-            currentMs > wordStart -> {
-                val progress = (currentMs - wordStart).toFloat() / (wordEnd - wordStart).toFloat()
-                filledChars += length * progress.coerceIn(0f, 1f)
-            }
-        }
-    }
-    return (filledChars / totalChars.toFloat()).coerceIn(0f, 1f)
-}
+fun karaokeFilledChars(line: LyricLine, nextLineTimeMs: Long, currentMs: Long): Float =
+    KaraokeFill.filledChars(line, nextLineTimeMs, currentMs)
 
 fun lyricLineProgress(
     lines: List<LyricLine>,
