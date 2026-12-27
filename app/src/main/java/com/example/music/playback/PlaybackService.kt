@@ -81,6 +81,12 @@ class PlaybackService : MediaLibraryService() {
     private var floatingStarted = false
     private var decoderName: String = "未知"
     private var lastQueueVersionSaved: Long = -1L
+    @Volatile private var spectrumWanted: Boolean = false
+    @Volatile private var cachedCrossfadeMs: Int = 0
+    private var crossfadeJob: Job? = null
+    private var lyricJob: Job? = null
+    private var fadeDsp: com.example.music.audio.DspProcessor? = null
+    private var fadeTap: com.example.music.audio.PcmTapProcessor? = null
     private val analyzer = SpectrumAnalyzer()
     private val audioManager by lazy { getSystemService(AUDIO_SERVICE) as AudioManager }
 
@@ -118,13 +124,18 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         analysisJob = scope.launch(Dispatchers.Default) { analysisLoop() }
+        crossfadeJob = scope.launch { crossfadeLoop() }
+        lyricJob = scope.launch { lyricLoop() }
     }
 
     private fun setDecoderName(name: String) {
         decoderName = name
     }
 
-    private fun buildPlayer(): ExoPlayer {
+    private fun buildPlayer(
+        dsp: com.example.music.audio.DspProcessor = PcmAudioEngine.dsp,
+        tap: com.example.music.audio.PcmTapProcessor = PcmAudioEngine.tap,
+    ): ExoPlayer {
         val serviceContext = this
         val renderers = object : NextRenderersFactory(serviceContext) {
             override fun buildAudioSink(
@@ -135,7 +146,7 @@ class PlaybackService : MediaLibraryService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(PcmAudioEngine.dsp, PcmAudioEngine.tap))
+                    .setAudioProcessors(arrayOf(dsp, tap))
                     .build()
             }
         }.apply {
@@ -171,6 +182,8 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         persistJob?.cancel()
         analysisJob?.cancel()
+        crossfadeJob?.cancel()
+        lyricJob?.cancel()
         runBlocking {
             persistProgress()
             persistQueueIfNeeded(force = true)
@@ -330,7 +343,18 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             scope.launch { persistProgress() }
-            if (!isPlaying) PcmAudioEngine.tap.capturing = PcmAudioEngine.tap.capturing && false
+            if (!isPlaying) {
+                crossfadePlayer?.pause()
+            } else if (crossfadePlayer != null && cachedCrossfadeMs > 0) {
+                crossfadePlayer?.play()
+            }
+            if (!isPlaying) {
+                PcmAudioEngine.tap.capturing = false
+                analyzer.reset()
+                SpectrumStore.publish(null)
+            } else if (spectrumWanted) {
+                PcmAudioEngine.tap.capturing = true
+            }
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -433,8 +457,13 @@ class PlaybackService : MediaLibraryService() {
                 persistQueueIfNeeded(force = true)
             }
             CMD_SPECTRUM -> {
-                PcmAudioEngine.tap.capturing = args.getBoolean(EXTRA_SPECTRUM_ON, false)
-                if (!PcmAudioEngine.tap.capturing) analyzer.reset()
+                spectrumWanted = args.getBoolean(EXTRA_SPECTRUM_ON, false)
+                val allow = spectrumWanted && player.isPlaying && settingsStore.current().visualizer
+                PcmAudioEngine.tap.capturing = allow
+                if (!allow) {
+                    analyzer.reset()
+                    SpectrumStore.publish(null)
+                }
             }
         }
         persistProgress()
@@ -540,6 +569,7 @@ class PlaybackService : MediaLibraryService() {
             dspOrder = settings.dspOrder,
             volume = 1f,
         )
+        cachedCrossfadeMs = settings.crossfadeMs
         player.currentMediaItem?.mediaId?.let { applyTrackGain(it) }
     }
 
@@ -664,9 +694,36 @@ class PlaybackService : MediaLibraryService() {
             playing = player.isPlaying,
         )
         enforceAbLoop()
-        applyCrossfadeTick()
-        publishLyrics()
         KinakoWidget.refresh(this, songsById[id]?.title ?: "Kinako", songsById[id]?.artist ?: "打开播放器")
+    }
+
+    private suspend fun lyricLoop() {
+        while (scope.isActive) {
+            publishLyrics()
+            val settings = settingsStore.current()
+            val song = queue.currentId?.let { songsById[it] }
+            val document = com.example.music.lyrics.LyricsStore.current?.takeIf { it.songId == song?.id }?.document
+            val lines = document?.lines ?: song?.lyricsText?.let { parseLrc(it) }.orEmpty()
+            val delayMs = if (song == null || lines.isEmpty() || !player.isPlaying) {
+                400L
+            } else {
+                com.example.music.shared.LyricsTimeline.delayUntilNextSwitchMs(
+                    lines,
+                    player.currentPosition,
+                    settings.lyricsOffsetMs,
+                    song.lyricsOffsetMs,
+                    player.playbackParameters.speed,
+                ) ?: 400L
+            }
+            delay(delayMs.coerceIn(40L, 1_000L))
+        }
+    }
+
+    private suspend fun crossfadeLoop() {
+        while (scope.isActive) {
+            applyCrossfadeTick()
+            delay(50L)
+        }
     }
 
     private suspend fun persistQueueIfNeeded(force: Boolean = false) {
@@ -676,10 +733,11 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun applyCrossfadeTick() {
-        val fade = runBlocking { settingsStore.current() }.crossfadeMs
+        val fade = cachedCrossfadeMs
         if (fade <= 0 || player.duration <= 0 || !player.isPlaying) {
             if (crossfadePlayer?.isPlaying == true && fade <= 0) {
                 crossfadePlayer?.stop()
+                player.volume = 1f
             }
             return
         }
@@ -692,7 +750,12 @@ class PlaybackService : MediaLibraryService() {
             return
         }
         if (remain in 1 until fade) {
-            val other = crossfadePlayer ?: buildPlayer().also { crossfadePlayer = it }
+            val other = crossfadePlayer ?: run {
+                val dsp = com.example.music.audio.DspProcessor().also { fadeDsp = it }
+                val tap = com.example.music.audio.PcmTapProcessor().also { fadeTap = it }
+                dsp.settings = PcmAudioEngine.dsp.settings
+                buildPlayer(dsp, tap).also { crossfadePlayer = it }
+            }
             if (other.currentMediaItem?.mediaId != nextEntry) {
                 other.setMediaItem(nextSong.toMediaItem(nextEntry))
                 other.prepare()
@@ -702,9 +765,14 @@ class PlaybackService : MediaLibraryService() {
             player.volume = (1f - t).coerceIn(0f, 1f)
             other.volume = t.coerceIn(0f, 1f)
             if (remain < 80) {
+                val handover = other.currentPosition.coerceAtLeast(0L)
                 other.volume = 1f
                 player.volume = 1f
+                player.seekTo(nextIndex, handover)
+                other.stop()
             }
+        } else if (crossfadePlayer?.isPlaying == true && remain >= fade) {
+            crossfadePlayer?.pause()
         }
     }
 
@@ -732,8 +800,14 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             val settings = settingsStore.current()
             val song = queue.currentId?.let { songsById[it] } ?: return@launch
-            val lines = parseLrc(song.lyricsText)
-            val index = com.example.music.activeLyricIndex(lines, player.currentPosition + settings.lyricsOffsetMs + song.lyricsOffsetMs)
+            val document = com.example.music.lyrics.LyricsStore.current?.takeIf { it.songId == song.id }?.document
+            val lines = document?.lines ?: parseLrc(song.lyricsText)
+            val index = com.example.music.shared.LyricsTimeline.activeIndex(
+                lines,
+                player.currentPosition,
+                settings.lyricsOffsetMs,
+                song.lyricsOffsetMs,
+            )
             val line = lines.getOrNull(index)?.text.orEmpty()
             if (!force && line == lastLyricPublished) return@launch
             lastLyricPublished = line
@@ -838,7 +912,7 @@ object SpectrumStore {
     var latest: com.example.music.audio.SpectrumFrame? = null
         private set
 
-    fun publish(frame: com.example.music.audio.SpectrumFrame) {
+    fun publish(frame: com.example.music.audio.SpectrumFrame?) {
         latest = frame
     }
 }

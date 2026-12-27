@@ -3,7 +3,13 @@ package com.example.music
 import android.app.Application
 import com.example.music.data.SettingsStore
 import com.example.music.library.LibraryRepository
+import com.example.music.lyrics.LyricsCoordinator
+import com.example.music.lyrics.LyricsDiskStore
 import com.example.music.network.LocalApiServer
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class MusicApplication : Application() {
     lateinit var repository: LibraryRepository
@@ -13,6 +19,9 @@ class MusicApplication : Application() {
     var apiServer: LocalApiServer? = null
         private set
     val streamProxy = com.example.music.network.RemoteStreamProxy()
+    lateinit var lyricsCoordinator: LyricsCoordinator
+        private set
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
@@ -20,6 +29,10 @@ class MusicApplication : Application() {
         MetadataRepository.initStorage(this)
         repository = LibraryRepository(this)
         settingsStore = SettingsStore(this)
+        lyricsCoordinator = LyricsCoordinator(
+            LyricsDiskStore(File(filesDir, "music_cache")),
+            appScope,
+        )
         runCatching { streamProxy.start() }
     }
 
