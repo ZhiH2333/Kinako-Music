@@ -17,6 +17,10 @@ android {
         versionCode = 2
         versionName = "0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Opt in for sideloading on ARM64 phones. Default builds keep all ABIs.
+        if (providers.gradleProperty("kinakoArm64Only").orNull == "true") {
+            ndk { abiFilters.add("arm64-v8a") }
+        }
     }
 
     buildFeatures {
@@ -42,6 +46,10 @@ android {
     }
 
     packaging {
+        // Trade extraction at install time for a smaller standalone download.
+        if (providers.gradleProperty("kinakoArm64Only").orNull == "true") {
+            jniLibs.useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "META-INF/DEPENDENCIES"
@@ -85,4 +93,11 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+}
+
+// Native Android rendering uses a separate worker JVM. Declare its evidence so that
+// deleting the PNGs invalidates the test task even when the XML reports remain.
+tasks.withType<Test>().configureEach {
+    maxHeapSize = "1800m"
+    if (name == "testDebugUnitTest") outputs.dir(layout.buildDirectory.dir("screens"))
 }

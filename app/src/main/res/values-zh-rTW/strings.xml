@@ -63,4 +63,15 @@
     <plurals name="song_count">
         <item quantity="other">%d 首</item>
     </plurals>
+    <string name="player_append">加入播放佇列</string>
+    <string name="player_next">下一首播放</string>
+    <string name="player_speed">切換播放速度</string>
+    <string name="player_rate">為歌曲評分</string>
+    <string name="player_bookmarks">本曲書籤</string>
+    <string name="player_stop_loop">停止 A–B 循環</string>
+    <string name="player_set_end">A · %1$s，點選標記 B</string>
+    <string name="player_set_start">點選標記起點 A</string>
+    <string name="settings_no_matches">找不到相關設定</string>
+    <string name="settings_pitch">變調</string>
+    <string name="settings_steps">%+d 半音</string>
 </resources>

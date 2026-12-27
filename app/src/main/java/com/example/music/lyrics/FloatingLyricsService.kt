@@ -36,6 +36,7 @@ class FloatingLyricsService : Service() {
     private fun ensureOverlay() {
         if (overlay != null) return
         val view = TextView(this).apply {
+            typeface = androidx.core.content.res.ResourcesCompat.getFont(context, com.example.music.R.font.kinako_round)
             setTextColor(Color.WHITE)
             textSize = 18f
             setShadowLayer(8f, 0f, 0f, Color.BLACK)
