@@ -166,6 +166,12 @@ interface MusicDao {
     @Query("SELECT * FROM queue_items ORDER BY position ASC")
     suspend fun queueItems(): List<QueueItemEntity>
 
+    @Query("SELECT * FROM queue_meta WHERE id = 1 LIMIT 1")
+    suspend fun queueMeta(): QueueMetaEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertQueueMeta(meta: QueueMetaEntity)
+
     @Query("DELETE FROM queue_items")
     suspend fun clearQueue()
 
@@ -174,9 +180,24 @@ interface MusicDao {
 
     @Transaction
     suspend fun replaceQueue(trackIds: List<String>) {
-        clearQueue()
-        insertQueue(trackIds.mapIndexed { index, id -> QueueItemEntity(index, id) })
+        replaceQueueEntries(trackIds.mapIndexed { index, id -> QueueItemEntity(index, id, "legacy-$index-$id") })
     }
+
+    @Transaction
+    suspend fun replaceQueueEntries(items: List<QueueItemEntity>, meta: QueueMetaEntity? = null) {
+        clearQueue()
+        insertQueue(items)
+        if (meta != null) upsertQueueMeta(meta)
+    }
+
+    @Query("UPDATE tracks SET missing = 1 WHERE id = :id")
+    suspend fun hideTrack(id: String)
+
+    @Query("UPDATE bookmarks SET label = :label WHERE id = :id")
+    suspend fun renameBookmark(id: Long, label: String)
+
+    @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC")
+    suspend fun allBookmarks(): List<BookmarkEntity>
 
     @Insert
     suspend fun insertBookmark(bookmark: BookmarkEntity)
