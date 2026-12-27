@@ -53,6 +53,7 @@ fun MusicHomeScreen(
     onShuffleAll: () -> Unit = {},
     onOpenLibraryShortcut: (HomeLibraryShortcut) -> Unit = {},
     onOpenRecent: () -> Unit = {},
+    onOpenDiscovery: () -> Unit = {},
 ) {
     val colors = MochiTheme.colorScheme
     val styles = MochiTheme.textStyles
@@ -66,6 +67,9 @@ fun MusicHomeScreen(
     MochiLargeTitleScaffold(
         title = "音乐",
         actions = {
+            MochiBarIconButton(onClick = onOpenDiscovery) {
+                MochiLucideIcon("compass", size = 20.dp, contentDescription = "探索")
+            }
             MochiBarIconButton(
                 onClick = onOpenSettings,
                 modifier = Modifier.mochiNavSource(

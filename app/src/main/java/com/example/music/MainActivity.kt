@@ -234,6 +234,12 @@ private fun MusicApp() {
     var renamePlaylistDraft by remember { mutableStateOf("") }
     var musicBrainzChoices by remember { mutableStateOf<List<com.example.music.network.MusicBrainzCandidate>>(emptyList()) }
     var bookmarkRows by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
+    var discoveryOpen by remember { mutableStateOf(false) }
+    var lyricsToolsOpen by remember { mutableStateOf(false) }
+    var snapshotText by remember { mutableStateOf("") }
+    var snapshotName by remember { mutableStateOf("") }
+    var ncsBookmarks by remember { mutableStateOf(loadNcsBookmarks(context)) }
+    var rejectedRecommend by remember { mutableStateOf(loadRejectedRecommend(context)) }
     val albumSheetState = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     val toast = rememberMochiToastState()
     val scope = rememberCoroutineScope()
@@ -281,7 +287,7 @@ private fun MusicApp() {
                 MetadataRepository.applyLyrics(song.id, parsed, LyricsSource.Sidecar)
                 library = repository.allSongs()
                 enrichments[song.id] = (enrichments[song.id] ?: SongEnrichment()).copy(
-                    lyrics = parsed.map { it.shifted(settings.lyricsOffsetMs + song.lyricsOffsetMs) },
+                    lyrics = parsed,
                     lyricsSource = LyricsSource.Sidecar,
                 )
                 toast.show("已导入歌词")
@@ -316,6 +322,16 @@ private fun MusicApp() {
                 }.getOrDefault(false)
             }
             toast.show(if (ok) "已导出播放列表，可用导入重新读取" else "导出失败")
+        }
+    }
+    val snapshotLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            snapshotName = uri.lastPathSegment ?: "import.m3u"
+            snapshotText = withContext(Dispatchers.IO) {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            }
+            if (snapshotText.isBlank()) toast.show("无法读取歌单快照")
         }
     }
     val playlistImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -536,30 +552,26 @@ private fun MusicApp() {
     suspend fun loadLyrics(song: Song, force: Boolean = false, localOnly: Boolean = false) {
         if (song.id == placeholderSong.id) return
         val existing = enrichments[song.id] ?: SongEnrichment()
-        if (!force && lyricsResolved(existing.lyricsSource)) return
-        val offset = settings.lyricsOffsetMs + song.lyricsOffsetMs
-        val local = LocalLibrary.readLocalLyrics(song).map { it.shifted(offset) }
-        val cached = if (force || localOnly) null else MetadataRepository.cachedLyrics(song.id)
-        val ready = preferLocalLyrics(local, cached)
-        if (ready != null) {
-            if (local.isNotEmpty()) MetadataRepository.fetchLyrics(song, localLyrics = local)
-            val latest = enrichments[song.id] ?: existing
-            val lines = if (ready.second == LyricsSource.Local) ready.first else ready.first.map { it.shifted(offset) }
-            enrichments[song.id] = latest.copy(lyrics = lines, lyricsSource = ready.second)
-            return
-        }
-        if (localOnly || (!force && !settings.autoFetchLyrics)) return
+        if (!force && lyricsResolved(existing.lyricsSource) && existing.lyrics.isNotEmpty()) return
         val beforeSearch = enrichments[song.id] ?: existing
-        enrichments[song.id] = beforeSearch.copy(lyricsSource = LyricsSource.Searching)
+        if (!localOnly && (force || settings.autoFetchLyrics)) {
+            enrichments[song.id] = beforeSearch.copy(lyricsSource = LyricsSource.Searching)
+        }
         try {
-            val (lines, source) = MetadataRepository.fetchLyrics(
-                song,
+            val next = queue.getOrNull(playbackState.index + 1)
+            val state = app.lyricsCoordinator.load(
+                song = song,
+                allowOnline = !localOnly && (force || settings.autoFetchLyrics),
                 forceRefresh = force,
-                localLyrics = emptyList(),
+                dataSaver = settings.dataSaver,
+                nextSong = next,
             )
-            val shifted = lines.map { it.shifted(offset) }
+            if (currentSong.id != song.id) return
             val latest = enrichments[song.id] ?: beforeSearch
-            enrichments[song.id] = latest.copy(lyrics = shifted, lyricsSource = source)
+            enrichments[song.id] = latest.copy(
+                lyrics = state.document?.lines.orEmpty(),
+                lyricsSource = if (state.searching) LyricsSource.Searching else state.source,
+            )
         } catch (cancelled: CancellationException) {
             val latest = enrichments[song.id]
             if (latest?.lyricsSource == LyricsSource.Searching) {
@@ -693,7 +705,7 @@ private fun MusicApp() {
         }
     }
 
-    LaunchedEffect(currentSong.id, settings.autoFetchLyrics, settings.lyricsOffsetMs, currentSong.lyricsOffsetMs) {
+    LaunchedEffect(currentSong.id, settings.autoFetchLyrics) {
         if (currentSong.id == placeholderSong.id) return@LaunchedEffect
         loadLyrics(currentSong, force = false, localOnly = !settings.autoFetchLyrics)
     }
@@ -792,7 +804,17 @@ private fun MusicApp() {
             },
             bookmarks = bookmarkRows,
             onSeekBookmark = { playback.seekToMs(it) },
-            onSeekMs = { playback.seekToMs(it) },
+            globalOffsetMs = settings.lyricsOffsetMs,
+            trackOffsetMs = currentSong.lyricsOffsetMs,
+            sourceLabel = currentSong.album.ifBlank { "正在播放" },
+            spectrumCapturing = visualMode == PlayerVisualMode.Spectrum && playbackState.isPlaying && settings.visualizer,
+            spectrumReason = when {
+                !settings.visualizer -> "频谱已在设置中关闭"
+                !playbackState.isPlaying -> "暂停或缓冲时不捕获 PCM"
+                visualMode != PlayerVisualMode.Spectrum -> "打开频谱页后开始捕获"
+                else -> ""
+            },
+            reduceMotion = settings.reduceMotion,
             onPlayNext = {
                 playback.playNext(currentSong.id)
             },
@@ -864,6 +886,7 @@ private fun MusicApp() {
             },
             onImportLyrics = { lyricImportLauncher.launch(arrayOf("text/*", "application/octet-stream")) },
             onEditLyrics = { lyricEditOpen = true },
+            onOpenLyricsTools = { lyricsToolsOpen = true },
         )
     }
 
@@ -874,8 +897,10 @@ private fun MusicApp() {
                     .fillMaxSize()
                     .background(MochiTheme.colorScheme.background),
             ) {
-                BackHandler(enabled = browseOpen || collectionTitle != null || statsReport != null || toolsOpen || nasOpen || detailSong != null || lyricPickOpen || lyricEditOpen || artistDetail != null || playlistPickSongs.isNotEmpty() || detailAlbum != null) {
+                BackHandler(enabled = browseOpen || collectionTitle != null || statsReport != null || toolsOpen || nasOpen || detailSong != null || lyricPickOpen || lyricEditOpen || artistDetail != null || playlistPickSongs.isNotEmpty() || detailAlbum != null || discoveryOpen || lyricsToolsOpen) {
                     when {
+                        lyricsToolsOpen -> lyricsToolsOpen = false
+                        discoveryOpen -> discoveryOpen = false
                         lyricEditOpen -> lyricEditOpen = false
                         lyricPickOpen -> lyricPickOpen = false
                         detailSong != null -> detailSong = null
@@ -892,6 +917,68 @@ private fun MusicApp() {
                 }
 
                 when {
+                    discoveryOpen -> com.example.music.ui.DiscoveryScreen(
+                        songs = library,
+                        discoveryEnabled = settings.discoveryEnabled,
+                        ncsBookmarks = ncsBookmarks,
+                        snapshotText = snapshotText,
+                        snapshotName = snapshotName,
+                        rejectedIds = rejectedRecommend,
+                        onBack = { discoveryOpen = false },
+                        onPlayLocal = { song -> playSongs(library, song) },
+                        onImportSnapshot = { snapshotLauncher.launch(arrayOf("text/*", "application/json", "application/octet-stream")) },
+                        onAddNcs = { title, url ->
+                            ncsBookmarks = ncsBookmarks + com.example.music.providers.NcsBookmark(
+                                id = java.util.UUID.randomUUID().toString(),
+                                title = title,
+                                url = url,
+                            )
+                            saveNcsBookmarks(context, ncsBookmarks)
+                        },
+                        onReject = { id ->
+                            rejectedRecommend = rejectedRecommend + id
+                            saveRejectedRecommend(context, rejectedRecommend)
+                        },
+                        onResetCuration = {
+                            rejectedRecommend = emptySet()
+                            saveRejectedRecommend(context, rejectedRecommend)
+                        },
+                    )
+                    lyricsToolsOpen -> ui.feice.mochi.navigation.MochiCompactTitleScaffold(
+                        title = "歌词工具",
+                        navigationIcon = { ui.feice.mochi.navigation.MochiBackButton(onClick = { lyricsToolsOpen = false }) },
+                    ) {
+                        ui.feice.mochi.list.MochiListSection {
+                            ui.feice.mochi.list.MochiListRow(title = "重新搜寻歌词", onClick = {
+                                lyricsToolsOpen = false
+                                scope.launch { loadLyrics(currentSong, force = true) }
+                            })
+                            ui.feice.mochi.list.MochiListRow(title = "挑选歌词", onClick = {
+                                lyricsToolsOpen = false
+                                lyricPickOpen = true
+                                lyricSearching = true
+                                scope.launch {
+                                    lyricCandidates = MetadataRepository.searchLyricCandidates(currentSong)
+                                    lyricSearching = false
+                                }
+                            })
+                            ui.feice.mochi.list.MochiListRow(title = "导入歌词", onClick = {
+                                lyricsToolsOpen = false
+                                lyricImportLauncher.launch(arrayOf("text/*", "application/octet-stream", "application/ttml+xml"))
+                            })
+                            ui.feice.mochi.list.MochiListRow(title = "编辑歌词", onClick = {
+                                lyricsToolsOpen = false
+                                lyricEditOpen = true
+                            })
+                            bookmarkRows.forEach { (position, label) ->
+                                ui.feice.mochi.list.MochiListRow(
+                                    title = label.ifBlank { "书签" },
+                                    subtitle = formatTimeMs(position),
+                                    onClick = { playback.seekToMs(position) },
+                                )
+                            }
+                        }
+                    }
                     lyricEditOpen -> LyricEditorScreen(
                         initialText = currentEnrichment.lyrics.joinToString("\n") { line ->
                             val total = line.timeMs
@@ -910,7 +997,7 @@ private fun MusicApp() {
                                 library = repository.allSongs()
                                 val song = library.firstOrNull { it.id == currentSong.id } ?: currentSong
                                 enrichments[song.id] = (enrichments[song.id] ?: SongEnrichment()).copy(
-                                    lyrics = parsed.map { it.shifted(settings.lyricsOffsetMs + offset) },
+                                    lyrics = parsed,
                                     lyricsSource = LyricsSource.Sidecar,
                                 )
                                 lyricEditOpen = false
@@ -930,7 +1017,7 @@ private fun MusicApp() {
                                 } else {
                                     repository.setLyrics(currentSong.id, loaded.first.joinToString("\n") { it.text })
                                     enrichments[currentSong.id] = (enrichments[currentSong.id] ?: SongEnrichment()).copy(
-                                        lyrics = loaded.first.map { it.shifted(settings.lyricsOffsetMs + currentSong.lyricsOffsetMs) },
+                                        lyrics = loaded.first,
                                         lyricsSource = loaded.second,
                                     )
                                     lyricPickOpen = false
@@ -1350,6 +1437,7 @@ private fun MusicApp() {
                                                         collectionTitle = "最近添加"
                                                         collectionSongs = ListenStats.recentlyAddedSongs(library, 40)
                                                     },
+                                                    onOpenDiscovery = { discoveryOpen = true },
                                                     onOpenSettings = {
                                                         nav.push(RouteSettings, MochiPageTransition.MochiCardLift, from = SourceSettings)
                                                     },
@@ -1801,4 +1889,49 @@ private fun MiniPlayerAccessory(
             }
         }
     }
+}
+
+private fun loadNcsBookmarks(context: android.content.Context): List<com.example.music.providers.NcsBookmark> {
+    val file = java.io.File(context.filesDir, "ncs-bookmarks.json")
+    if (!file.exists()) return emptyList()
+    return runCatching {
+        val array = org.json.JSONArray(file.readText())
+        buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                add(
+                    com.example.music.providers.NcsBookmark(
+                        id = obj.optString("id"),
+                        title = obj.optString("title"),
+                        url = obj.optString("url"),
+                        localTrackId = obj.optString("localTrackId").ifBlank { null },
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun saveNcsBookmarks(context: android.content.Context, bookmarks: List<com.example.music.providers.NcsBookmark>) {
+    val array = org.json.JSONArray()
+    bookmarks.forEach { bookmark ->
+        array.put(
+            org.json.JSONObject()
+                .put("id", bookmark.id)
+                .put("title", bookmark.title)
+                .put("url", bookmark.url)
+                .put("localTrackId", bookmark.localTrackId ?: ""),
+        )
+    }
+    java.io.File(context.filesDir, "ncs-bookmarks.json").writeText(array.toString())
+}
+
+private fun loadRejectedRecommend(context: android.content.Context): Set<String> {
+    val file = java.io.File(context.filesDir, "recommend-rejected.txt")
+    if (!file.exists()) return emptySet()
+    return file.readLines().filter { it.isNotBlank() }.toSet()
+}
+
+private fun saveRejectedRecommend(context: android.content.Context, ids: Set<String>) {
+    java.io.File(context.filesDir, "recommend-rejected.txt").writeText(ids.joinToString("\n"))
 }

@@ -117,21 +117,50 @@ fun SettingsScreen(
 
 @Composable
 private fun SettingsHome(onOpen: (SettingsPage) -> Unit) {
+    var query by rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    val rows = listOf(
+        "外观与动态" to SettingsPage.Appearance,
+        "播放与音讯" to SettingsPage.Playback,
+        "音质与输出" to SettingsPage.Audio,
+        "歌词" to SettingsPage.Lyrics,
+        "曲库与来源" to SettingsPage.Library,
+        "网络与投送" to SettingsPage.Network,
+        "隐私与储存" to SettingsPage.Privacy,
+        "关于" to SettingsPage.About,
+    ).filter { query.isBlank() || it.first.contains(query, ignoreCase = true) }
+    ui.feice.mochi.basic.MochiTextField(
+        value = query,
+        onValueChange = { query = it },
+        placeholder = "搜索设置",
+    )
     MochiListSection {
-        MochiListRow(title = "外观", chevron = true, onClick = { onOpen(SettingsPage.Appearance) })
-        MochiListRow(title = "播放", chevron = true, onClick = { onOpen(SettingsPage.Playback) })
-        MochiListRow(title = "音质与输出", chevron = true, onClick = { onOpen(SettingsPage.Audio) })
-        MochiListRow(title = "歌词与封面", chevron = true, onClick = { onOpen(SettingsPage.Lyrics) })
-        MochiListRow(title = "曲库", chevron = true, onClick = { onOpen(SettingsPage.Library) })
-        MochiListRow(title = "网络与投送", chevron = true, onClick = { onOpen(SettingsPage.Network) })
-        MochiListRow(title = "隐私与扩展", chevron = true, onClick = { onOpen(SettingsPage.Privacy) })
-        MochiListRow(title = "关于", chevron = true, onClick = { onOpen(SettingsPage.About) })
+        rows.forEach { (title, page) ->
+            MochiListRow(title = title, chevron = true, onClick = { onOpen(page) })
+        }
     }
 }
 
 @Composable
 private fun AppearancePage(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit) {
     MochiListSection(header = "主题", footer = "封面取色会跟着当前歌曲变化。") {
+        MochiListPickerRow(
+            title = "界面语言",
+            options = persistentListOf("跟随系统", "简体中文", "繁體中文", "English"),
+            selectedIndex = when (settings.uiLanguage) {
+                "zh-CN" -> 1
+                "zh-TW", "zh-HK" -> 2
+                "en" -> 3
+                else -> 0
+            },
+            onSelect = { index ->
+                val language = listOf("system", "zh-CN", "zh-TW", "en")[index]
+                onSettingsChange(settings.copy(uiLanguage = language))
+            },
+        )
+        MochiListRow(
+            title = "减少动态",
+            trailing = { MochiSwitch(checked = settings.reduceMotion, onCheckedChange = { onSettingsChange(settings.copy(reduceMotion = it)) } ) },
+        )
         MochiListPickerRow(
             title = "主题",
             options = ThemeLabels,
@@ -352,6 +381,11 @@ private fun LyricsPage(
             title = "锁屏歌词",
             trailing = { MochiSwitch(checked = settings.lockScreenLyrics, onCheckedChange = { onSettingsChange(settings.copy(lockScreenLyrics = it)) } ) },
         )
+        MochiListRow(
+            title = "省流量",
+            subtitle = "打开后不再预取下一首歌词。",
+            trailing = { MochiSwitch(checked = settings.dataSaver, onCheckedChange = { onSettingsChange(settings.copy(dataSaver = it)) } ) },
+        )
         MochiListSliderRow(
             value = ((settings.lyricsOffsetMs + 2_000L) / 4_000f).coerceIn(0f, 1f),
             onValueChange = { onSettingsChange(settings.copy(lyricsOffsetMs = (it * 4_000f).toLong() - 2_000L)) },
@@ -426,6 +460,11 @@ private fun NetworkPage(
     onScanDlna: () -> Unit,
 ) {
     MochiListSection(footer = "没有填写地址或账号时，这些入口不会访问网络。") {
+        MochiListRow(
+            title = "打开探索",
+            subtitle = "关闭后仍可播放本机，已保存的来源资料保留。",
+            trailing = { MochiSwitch(checked = settings.discoveryEnabled, onCheckedChange = { onSettingsChange(settings.copy(discoveryEnabled = it)) } ) },
+        )
         MochiListRow(title = "添加 NAS 源", onClick = onAddNas)
         MochiListRow(title = "扫描局域网 DLNA", onClick = onScanDlna)
         MochiListRow(

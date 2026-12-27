@@ -74,6 +74,9 @@ class SettingsStore(private val context: Context) {
         val reduceMotion = booleanPreferencesKey("reduceMotion")
         val pinRelockSeconds = intPreferencesKey("pinRelockSeconds")
         val dlnaCast = booleanPreferencesKey("dlnaCast")
+        val dataSaver = booleanPreferencesKey("dataSaver")
+        val uiLanguage = stringPreferencesKey("uiLanguage")
+        val discoveryEnabled = booleanPreferencesKey("discoveryEnabled")
     }
 
     val settings: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -104,7 +107,7 @@ class SettingsStore(private val context: Context) {
             httpApiEnabled = prefs[Keys.httpApiEnabled] ?: false,
             httpApiLan = prefs[Keys.httpApiLan] ?: false,
             httpApiToken = prefs[Keys.httpApiToken] ?: "",
-            visualizer = prefs[Keys.visualizer] ?: false,
+            visualizer = prefs[Keys.visualizer] ?: true,
             floatingLyrics = prefs[Keys.floatingLyrics] ?: false,
             musicBrainz = prefs[Keys.musicBrainz] ?: false,
             chromecast = prefs[Keys.chromecast] ?: false,
@@ -131,6 +134,9 @@ class SettingsStore(private val context: Context) {
             reduceMotion = prefs[Keys.reduceMotion] ?: false,
             pinRelockSeconds = prefs[Keys.pinRelockSeconds] ?: 0,
             dlnaCast = prefs[Keys.dlnaCast] ?: false,
+            dataSaver = prefs[Keys.dataSaver] ?: false,
+            uiLanguage = prefs[Keys.uiLanguage] ?: "system",
+            discoveryEnabled = prefs[Keys.discoveryEnabled] ?: false,
         )
     }
 
@@ -186,6 +192,9 @@ class SettingsStore(private val context: Context) {
             if (next.reduceMotion != current.reduceMotion) prefs[Keys.reduceMotion] = next.reduceMotion
             if (next.pinRelockSeconds != current.pinRelockSeconds) prefs[Keys.pinRelockSeconds] = next.pinRelockSeconds
             if (next.dlnaCast != current.dlnaCast) prefs[Keys.dlnaCast] = next.dlnaCast
+            if (next.dataSaver != current.dataSaver) prefs[Keys.dataSaver] = next.dataSaver
+            if (next.uiLanguage != current.uiLanguage) prefs[Keys.uiLanguage] = next.uiLanguage
+            if (next.discoveryEnabled != current.discoveryEnabled) prefs[Keys.discoveryEnabled] = next.discoveryEnabled
         }
     }
 
@@ -213,7 +222,7 @@ class SettingsStore(private val context: Context) {
             httpApiEnabled = prefs[Keys.httpApiEnabled] ?: false,
             httpApiLan = prefs[Keys.httpApiLan] ?: false,
             httpApiToken = prefs[Keys.httpApiToken] ?: "",
-            visualizer = prefs[Keys.visualizer] ?: false,
+            visualizer = prefs[Keys.visualizer] ?: true,
             floatingLyrics = prefs[Keys.floatingLyrics] ?: false,
             musicBrainz = prefs[Keys.musicBrainz] ?: false,
             chromecast = prefs[Keys.chromecast] ?: false,
@@ -238,6 +247,9 @@ class SettingsStore(private val context: Context) {
             reduceMotion = prefs[Keys.reduceMotion] ?: false,
             pinRelockSeconds = prefs[Keys.pinRelockSeconds] ?: 0,
             dlnaCast = prefs[Keys.dlnaCast] ?: false,
+            dataSaver = prefs[Keys.dataSaver] ?: false,
+            uiLanguage = prefs[Keys.uiLanguage] ?: "system",
+            discoveryEnabled = prefs[Keys.discoveryEnabled] ?: false,
         )
 
     suspend fun savePlaybackSnapshot(

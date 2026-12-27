@@ -155,6 +155,13 @@ fun PlayerScreen(
     onOpenArtist: () -> Unit = {},
     outputLabel: String = "输出未知",
     onOpenAudioInfo: () -> Unit = {},
+    globalOffsetMs: Long = 0L,
+    trackOffsetMs: Long = 0L,
+    sourceLabel: String = "正在播放",
+    onOpenLyricsTools: () -> Unit = {},
+    spectrumCapturing: Boolean = false,
+    spectrumReason: String = "",
+    reduceMotion: Boolean = false,
 ) {
     val song = state.currentSong(queue)
     val favorite = state.isFavorite(song.id)
@@ -162,20 +169,13 @@ fun PlayerScreen(
     val queueSheet = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     var menuOpen by remember { mutableStateOf(false) }
     var ratingOpen by remember { mutableStateOf(false) }
-    val menuItems = remember(enrichment.lyricsSource) {
+    val menuItems = remember {
         persistentListOf(
-            MochiItem(lyricsSourceMenuLabel(enrichment.lyricsSource), icon = { tint -> MochiLucideIcon("info", tint = tint) }),
-            MochiItem("查看歌词", divider = true, icon = { tint -> MochiLucideIcon("message-square-quote", tint = tint) }),
-            MochiItem("重新搜寻歌词", icon = { tint -> MochiLucideIcon("search", tint = tint) }),
-            MochiItem("挑选歌词", icon = { tint -> MochiLucideIcon("list", tint = tint) }),
-            MochiItem("导入歌词", icon = { tint -> MochiLucideIcon("file-plus", tint = tint) }),
-            MochiItem("编辑歌词", icon = { tint -> MochiLucideIcon("pencil", tint = tint) }),
-            MochiItem("下一首播放", icon = { tint -> MochiLucideIcon("list-plus", tint = tint) }),
             MochiItem("加入播放队列", icon = { tint -> MochiLucideIcon("list-music", tint = tint) }),
-            MochiItem("评分", icon = { tint -> MochiLucideIcon("star", tint = tint) }),
-            MochiItem("添加书签", icon = { tint -> MochiLucideIcon("bookmark", tint = tint) }),
-            MochiItem("A-B 循环", icon = { tint -> MochiLucideIcon("repeat", tint = tint) }),
-            MochiItem("切换播放速度", icon = { tint -> MochiLucideIcon("gauge", tint = tint) }),
+            MochiItem("下一首播放", icon = { tint -> MochiLucideIcon("list-plus", tint = tint) }),
+            MochiItem("书签与练习", icon = { tint -> MochiLucideIcon("bookmark", tint = tint) }),
+            MochiItem("睡眠定时", icon = { tint -> MochiLucideIcon("moon", tint = tint) }),
+            MochiItem("歌曲资料", icon = { tint -> MochiLucideIcon("info", tint = tint) }),
         )
     }
 
@@ -184,7 +184,12 @@ fun PlayerScreen(
     val currentMs = rememberSmoothPositionMs(sampledMs, state.isPlaying, state.speed, durationMs)
     val currentSeconds = (currentMs / 1000L).toInt()
     val lyrics = enrichment.lyrics
-    val activeLineIdx = remember(lyrics, currentMs) { activeLyricIndex(lyrics, currentMs) }
+    val lyricClockMs = com.example.music.shared.LyricsTimeline.effectivePositionMs(
+        currentMs,
+        globalOffsetMs,
+        trackOffsetMs,
+    )
+    val activeLineIdx = remember(lyrics, lyricClockMs) { activeLyricIndex(lyrics, lyricClockMs) }
 
     val artScale by animateFloatAsState(
         targetValue = if (state.isPlaying) 1f else 0.92f,
@@ -257,17 +262,16 @@ fun PlayerScreen(
                     MochiLucideIcon("chevron-down", size = 20.dp, contentDescription = "收起播放页")
                 }
 
-                MochiSegmentedControl(
-                    selectedIndex = visualMode.ordinal.coerceIn(0, VisualModeLabels.lastIndex),
-                    onSelect = { onVisualModeChange(PlayerVisualMode.entries[it]) },
-                    items = VisualModeLabels,
-                    modifier = Modifier.width(228.dp),
-                    colors = MochiSegmentedDefaults.colors(
-                        track = Color.Black.copy(alpha = 0.24f),
-                        thumb = Color.White.copy(alpha = 0.24f),
-                        selectedContent = Color.White,
-                        content = Color.White.copy(alpha = 0.72f),
-                    ),
+                Text(
+                    text = sourceLabel,
+                    style = styles.footnote,
+                    color = Color.White.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp)
+                        .clickable(onClick = onCollapse),
                 )
 
                 MochiIconDropdown(
@@ -277,17 +281,11 @@ fun PlayerScreen(
                     onItemClick = { index ->
                         menuOpen = false
                         when (index) {
-                            1 -> onVisualModeChange(PlayerVisualMode.Lyrics)
-                            2 -> onRefetchMetadata()
-                            3 -> onPickLyrics()
-                            4 -> onImportLyrics()
-                            5 -> onEditLyrics()
-                            6 -> onPlayNext()
-                            7 -> onAppend()
-                            8 -> ratingOpen = true
-                            9 -> onBookmark()
-                            10 -> onToggleAb()
-                            11 -> onCycleSpeed()
+                            0 -> onAppend()
+                            1 -> onPlayNext()
+                            2 -> onBookmark()
+                            3 -> onCycleSpeed()
+                            4 -> ratingOpen = true
                         }
                     },
                     size = 44.dp,
@@ -370,21 +368,22 @@ fun PlayerScreen(
                     }
 
                     PlayerVisualMode.Spectrum -> {
-                        SpectrumStage()
+                        SpectrumStage(capturing = spectrumCapturing, reason = spectrumReason)
                     }
 
                     PlayerVisualMode.Lyrics -> {
                         LyricsStage(
                             lines = lyrics,
                             activeIndex = activeLineIdx,
-                            currentMs = currentMs,
+                            currentMs = lyricClockMs,
                             durationMs = durationMs,
                             searching = enrichment.lyricsSource == LyricsSource.Searching,
                             isPlaying = state.isPlaying,
                             onRetry = onRefetchMetadata,
                             onSeekToLine = { line ->
                                 if (durationMs > 0L) {
-                                    onSeek((line.timeMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f))
+                                    val mediaMs = line.timeMs + globalOffsetMs + trackOffsetMs
+                                    onSeek((mediaMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f))
                                 }
                             },
                             onRevealChrome = {
@@ -522,21 +521,18 @@ fun PlayerScreen(
                             MochiLucideIcon("message-square-quote", size = 20.dp, contentDescription = "切换歌词视图")
                         }
 
-                        val repeatIcon = when (state.repeatMode) {
-                            RepeatMode.Sequential -> "list-music"
-                            RepeatMode.All -> "repeat"
-                            RepeatMode.One -> "repeat-1"
-                            RepeatMode.Shuffle -> "shuffle"
-                        }
+                        val spectrumActive = visualMode == PlayerVisualMode.Spectrum
                         MochiIconButton(
-                            onClick = onCycleRepeat,
-                            size = 44.dp,
+                            onClick = {
+                                onVisualModeChange(if (spectrumActive) PlayerVisualMode.Cover else PlayerVisualMode.Spectrum)
+                            },
+                            size = 48.dp,
                             colors = MochiButtonDefaults.colors(MochiButtonStyle.Text).copy(
-                                container = if (state.repeatMode != RepeatMode.All) Color.White.copy(alpha = 0.20f) else Color.Transparent,
-                                content = Color.White.copy(alpha = if (state.repeatMode != RepeatMode.All) 1f else 0.72f),
+                                container = if (spectrumActive) Color.White.copy(alpha = 0.22f) else Color.Transparent,
+                                content = if (spectrumActive) Color.White else Color.White.copy(alpha = 0.72f),
                             ),
                         ) {
-                            MochiLucideIcon(repeatIcon, size = 20.dp, contentDescription = state.repeatMode.label)
+                            MochiLucideIcon("audio-lines", size = 20.dp, contentDescription = "频谱")
                         }
 
                         MochiIconButton(
@@ -559,14 +555,14 @@ fun PlayerScreen(
                             .clickable(onClick = onOpenAudioInfo)
                             .padding(bottom = 8.dp),
                     )
-                    if (bookmarks.isNotEmpty()) {
-                        bookmarks.take(3).forEach { (position, label) ->
-                            Text(
-                                text = "书签 $label",
-                                color = Color.White.copy(alpha = 0.8f),
-                                modifier = Modifier.clickable { onSeekBookmark(position); onSeekMs(position) },
-                            )
-                        }
+                    if (lyricsMode) {
+                        Text(
+                            text = "歌词工具",
+                            color = Color.White.copy(alpha = 0.82f),
+                            modifier = Modifier
+                                .clickable(onClick = onOpenLyricsTools)
+                                .padding(bottom = 8.dp),
+                        )
                     }
                 }
             }
@@ -876,9 +872,10 @@ private fun LyricLineRow(
                 fill = if (isFocus) karaokeFill else 0f,
                 focused = isFocus,
             )
-            if (!line.translation.isNullOrBlank()) {
+            val translation = line.translation
+            if (!translation.isNullOrBlank()) {
                 Text(
-                    text = line.translation,
+                    text = translation,
                     style = TextStyle(
                         fontSize = translationSize.sp,
                         fontWeight = FontWeight.Medium,
@@ -1124,8 +1121,12 @@ private fun LyricsStage(
                         contentWidth = contentWidth,
                         cascadeOffset = cascade.value,
                         karaokeFill = lines.getOrNull(index)?.let { current ->
-                            val next = lines.getOrNull(index + 1)?.timeMs ?: durationMs.coerceAtLeast(current.timeMs + 4_000L)
-                            karaokeFill(current, lyricFillEndMs(current, next), currentMs)
+                            if (current.words.isEmpty()) {
+                                if (index == activeIndex) 1f else 0f
+                            } else {
+                                val next = lines.getOrNull(index + 1)?.timeMs ?: durationMs.coerceAtLeast(current.timeMs + 4_000L)
+                                karaokeFill(current, lyricFillEndMs(current, next), currentMs)
+                            }
                         } ?: 0f,
                         onClick = {
                             onSeekToLine(line)
@@ -1174,16 +1175,15 @@ private fun LyricsStage(
 }
 
 @Composable
-private fun SpectrumStage() {
+private fun SpectrumStage(capturing: Boolean, reason: String) {
     var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
+    LaunchedEffect(capturing) {
+        while (capturing) {
             delay(33L)
             tick += 1
         }
     }
     val frame = remember(tick) { com.example.music.playback.SpectrumStore.latest }
-    val capturing = true
     androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
         val bands = frame?.bandsDb
         if (bands == null || frame.silent) {
@@ -1205,7 +1205,7 @@ private fun SpectrumStage() {
     }
     if (frame == null) {
         Text(
-            if (capturing) "正在读取本机解码 PCM…" else "当前输出无法观察 PCM，频谱不可用",
+            if (capturing) "正在读取本机解码 PCM…" else reason.ifBlank { "当前输出无法观察 PCM，频谱不可用" },
             color = Color.White.copy(alpha = 0.8f),
             modifier = Modifier.padding(16.dp),
         )

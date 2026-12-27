@@ -15,3 +15,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "Music"
 include(":app")
+include(":shared")
+include(":provider-netease")

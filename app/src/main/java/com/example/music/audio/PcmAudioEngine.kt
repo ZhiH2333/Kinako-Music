@@ -38,6 +38,7 @@ class PcmTapProcessor : BaseAudioProcessor() {
     @Volatile var encoding: Int = C.ENCODING_PCM_16BIT
     @Volatile var capturing: Boolean = false
     @Volatile var lastRms: Float = 0f
+    private var scratch = FloatArray(4096)
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         sampleRate = inputAudioFormat.sampleRate
@@ -61,33 +62,36 @@ class PcmTapProcessor : BaseAudioProcessor() {
     }
 
     private fun copyToRing(buffer: ByteBuffer) {
-        val channels = channelCount.coerceAtLeast(1)
-        val samples = ArrayList<Float>(buffer.remaining() / 2)
+        val needed = when (encoding) {
+            C.ENCODING_PCM_FLOAT -> buffer.remaining() / 4
+            else -> buffer.remaining() / 2
+        }
+        if (needed <= 0) return
+        if (scratch.size < needed) scratch = FloatArray(needed)
         var sum = 0.0
         var count = 0
         when (encoding) {
             C.ENCODING_PCM_FLOAT -> {
-                while (buffer.remaining() >= 4) {
+                while (buffer.remaining() >= 4 && count < scratch.size) {
                     val value = buffer.float
-                    samples += value
+                    scratch[count] = value
                     sum += value * value
                     count += 1
                 }
             }
             else -> {
-                while (buffer.remaining() >= 2) {
+                while (buffer.remaining() >= 2 && count < scratch.size) {
                     val value = buffer.short / 32768f
-                    samples += value
+                    scratch[count] = value
                     sum += value * value
                     count += 1
                 }
             }
         }
-        if (samples.isNotEmpty()) {
-            ring.write(samples.toFloatArray())
-            lastRms = if (count == 0) 0f else kotlin.math.sqrt(sum / count).toFloat()
+        if (count > 0) {
+            ring.write(scratch, count)
+            lastRms = kotlin.math.sqrt(sum / count).toFloat()
         }
-        if (channels < 1) return
     }
 }
 

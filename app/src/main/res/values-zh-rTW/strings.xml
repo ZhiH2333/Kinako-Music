@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Kinako</string>
+    <string name="playback_channel">播放控制</string>
+    <string name="playback_channel_desc">鎖定畫面與通知列播放控制</string>
+    <string name="tab_home">音樂</string>
+    <string name="tab_library">曲庫</string>
+    <string name="tab_albums">專輯</string>
+    <string name="action_settings">設定</string>
+    <string name="action_discovery">探索</string>
+    <string name="now_playing">正在播放</string>
+    <string name="lyrics_tools">歌詞工具</string>
+    <string name="spectrum_unavailable">目前輸出無法觀察 PCM，頻譜不可用</string>
+    <string name="spectrum_reading">正在讀取本機解碼 PCM…</string>
+    <string name="settings_search">搜尋設定</string>
+    <string name="language_system">跟隨系統</string>
+    <string name="discovery_offline">關閉探索後仍可使用本機曲庫</string>
+</resources>

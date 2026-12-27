@@ -14,9 +14,14 @@ nanohttpd = "2.3.1"
 jcifs = "2.1.10"
 junit = "4.13.2"
 
+coroutines = "1.10.2"
+
 [plugins]
 android-application = { id = "com.android.application", version = "9.0.1" }
+android-library = { id = "com.android.library", version = "9.0.1" }
+android-kmp-library = { id = "com.android.kotlin.multiplatform.library", version = "9.0.1" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 
@@ -39,3 +44,5 @@ jcifs-ng = { module = "eu.agno3.jcifs:jcifs-ng", version.ref = "jcifs" }
 mochi-compose = { module = "io.github.feice11:mochi-compose", version.ref = "mochi" }
 mochi-icons = { module = "io.github.feice11:mochi-icons", version.ref = "mochi" }
 junit = { module = "junit:junit", version.ref = "junit" }
+coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }

@@ -9,9 +9,19 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import com.example.music.shared.LyricLookupHit
+import com.example.music.shared.LyricSourceJob
+import com.example.music.shared.LyricsCacheCodec
+import com.example.music.shared.LyricsDocument
+import com.example.music.shared.LyricsFormat
+import com.example.music.shared.LyricsParser
+import com.example.music.shared.LyricsRace
+import com.example.music.shared.TimePrecision
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -91,26 +101,32 @@ object MetadataRepository {
 
             val track = encode(song.title)
             val artist = encode(song.primaryArtist)
-            val jobs = listOf(
-                async {
-                    queryLrcLib(
-                        "https://lrclib.net/api/search?track_name=$track&artist_name=$artist",
-                        song,
-                    ) ?: queryLrcLib(
-                        "https://lrclib.net/api/search?q=${encode("${song.title} ${song.primaryArtist}")}",
-                        song,
-                    )
-                },
-                async {
-                    queryMeting(song, server = "tencent", source = LyricsSource.QqMusic) ?: queryQqFallback(song)
-                },
-                async {
-                    queryMeting(song, server = "netease", source = LyricsSource.Netease) ?: queryNeteaseFallback(song)
-                },
+            val raced = LyricsRace.firstTrusted(
+                jobs = listOf(
+                    LyricSourceJob("lrclib", 3_500) {
+                        val hit = queryLrcLib(
+                            "https://lrclib.net/api/search?track_name=$track&artist_name=$artist",
+                            song,
+                        ) ?: queryLrcLib(
+                            "https://lrclib.net/api/search?q=${encode("${song.title} ${song.primaryArtist}")}",
+                            song,
+                        )
+                        hit?.toLookup()
+                    },
+                    LyricSourceJob("qq", 3_500) {
+                        (queryMeting(song, server = "tencent", source = LyricsSource.QqMusic) ?: queryQqFallback(song))?.toLookup()
+                    },
+                    LyricSourceJob("netease", 3_500) {
+                        (queryMeting(song, server = "netease", source = LyricsSource.Netease) ?: queryNeteaseFallback(song))?.toLookup()
+                    },
+                ),
+                overallTimeoutMs = 4_000,
             )
-            val hits = jobs.mapNotNull { runCatching { it.await() }.getOrNull() }
-            val chosen = hits.firstOrNull { it.second == LyricsSource.OnlineSynced }
-                ?: hits.firstOrNull { it.first.size >= 2 }
+            val chosen = raced?.let { hit ->
+                val source = LyricsSource.entries.firstOrNull { it.name == hit.source || it.label == hit.source }
+                    ?: sourceFromRace(hit.source)
+                hit.lines to source
+            }
             if (chosen != null) {
                 writeCachedLyrics(song.id, chosen.first, chosen.second)
                 return@withContext chosen
@@ -119,9 +135,28 @@ object MetadataRepository {
             emptyList<LyricLine>() to LyricsSource.Missing
         }
 
+    private fun Pair<List<LyricLine>, LyricsSource>.toLookup(): LyricLookupHit {
+        val synced = first.any { line -> line.timeMs > 0L || first.size >= 2 } &&
+            second != LyricsSource.OnlinePlain
+        return LyricLookupHit(
+            source = second.name,
+            lines = first,
+            rawText = first.joinToString("\n") { it.text },
+            synced = synced && first.size >= 2,
+            trusted = first.size >= 2 && second != LyricsSource.OnlinePlain,
+        )
+    }
+
+    private fun sourceFromRace(name: String): LyricsSource = when (name) {
+        "lrclib", "OnlineSynced" -> LyricsSource.OnlineSynced
+        "qq", "QqMusic" -> LyricsSource.QqMusic
+        "netease", "Netease" -> LyricsSource.Netease
+        else -> LyricsSource.OnlineSynced
+    }
+
     suspend fun searchLyricCandidates(song: Song): List<com.example.music.lyrics.LyricCandidate> =
         withContext(Dispatchers.IO) {
-            val found = mutableListOf<com.example.music.lyrics.LyricCandidate>()
+            val found = java.util.Collections.synchronizedList(mutableListOf<com.example.music.lyrics.LyricCandidate>())
             val track = encode(song.title)
             val artist = encode(song.primaryArtist)
             val lrcBody = httpGet("https://lrclib.net/api/search?track_name=$track&artist_name=$artist")
@@ -175,8 +210,12 @@ object MetadataRepository {
                     if (candidates.isNotEmpty()) break
                 }
             }
-            addMeting("tencent", LyricsSource.QqMusic)
-            addMeting("netease", LyricsSource.Netease)
+            coroutineScope {
+                listOf(
+                    async { addMeting("tencent", LyricsSource.QqMusic) },
+                    async { addMeting("netease", LyricsSource.Netease) },
+                ).awaitAll()
+            }
             found.distinctBy { it.id }.sortedWith(
                 compareByDescending<com.example.music.lyrics.LyricCandidate> { it.synced }
                     .thenByDescending { titleMatches(song.title, it.title) && artistMatches(song.primaryArtist, it.artist) },
@@ -494,8 +533,13 @@ object MetadataRepository {
     private fun readCachedLyrics(songId: String): Pair<List<LyricLine>, LyricsSource>? {
         val file = lyricsCacheFile(songId) ?: return null
         if (!file.exists()) return null
+        val raw = file.readText(Charsets.UTF_8)
+        LyricsCacheCodec.decode(raw)?.let { document ->
+            val source = LyricsSource.entries.firstOrNull { it.name == document.source } ?: LyricsSource.OnlineSynced
+            return document.lines to source
+        }
         return runCatching {
-            val obj = JSONObject(file.readText(Charsets.UTF_8))
+            val obj = JSONObject(raw)
             val source = LyricsSource.entries.firstOrNull { it.name == obj.optString("source") }
                 ?: LyricsSource.OnlineSynced
             val arr = obj.optJSONArray("lines") ?: return@runCatching null
@@ -519,21 +563,20 @@ object MetadataRepository {
         val file = lyricsCacheFile(songId) ?: return
         runCatching {
             file.parentFile?.mkdirs()
-            val arr = JSONArray()
-            lines.forEach { l ->
-                arr.put(
-                    JSONObject().apply {
-                        put("t", l.timeMs)
-                        put("x", l.text)
-                        if (!l.translation.isNullOrBlank()) put("tr", l.translation)
-                    },
-                )
+            val document = LyricsDocument(
+                rawText = lines.joinToString("\n") { it.text },
+                lines = lines,
+                format = if (lines.any { it.words.isNotEmpty() }) LyricsFormat.EnhancedLrc else LyricsFormat.Lrc,
+                precision = if (lines.any { it.words.isNotEmpty() }) TimePrecision.Word else TimePrecision.Line,
+                source = source.name,
+                fingerprint = LyricsCacheCodec.fingerprint(lines.joinToString { it.text }),
+            )
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(LyricsCacheCodec.encode(document), Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                file.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8)
+                tmp.delete()
             }
-            val payload = JSONObject().apply {
-                put("source", source.name)
-                put("lines", arr)
-            }
-            file.writeText(payload.toString(), Charsets.UTF_8)
         }
     }
 
@@ -541,12 +584,18 @@ object MetadataRepository {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 3_500
             readTimeout = 4_500
-            setRequestProperty("User-Agent", "LocalMusic/0.5 (Android)")
+            setRequestProperty("User-Agent", "Kinako/0.2 (Android; local music player)")
             setRequestProperty("Accept", "*/*")
             if (referer != null) setRequestProperty("Referer", referer)
         }
         try {
-            if (conn.responseCode !in 200..299) return@runCatching null
+            val code = conn.responseCode
+            if (code == 429) {
+                val retry = conn.getHeaderField("Retry-After")?.toLongOrNull()
+                if (retry != null) Thread.sleep((retry * 1000L).coerceAtMost(2_000L))
+                return@runCatching null
+            }
+            if (code !in 200..299) return@runCatching null
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()
