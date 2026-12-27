@@ -176,15 +176,20 @@ private fun PlaybackPage(
 ) {
     MochiListSection(header = "衔接") {
         MochiListRow(
-            title = "无缝播放",
-            trailing = { MochiSwitch(checked = settings.gapless, onCheckedChange = { onSettingsChange(settings.copy(gapless = it)) } ) },
+            title = "连续播放",
+            subtitle = "关闭后改为每首播完暂停。无缝取决于文件与解码器。",
+            trailing = { MochiSwitch(checked = settings.gapless, onCheckedChange = { onSettingsChange(settings.copy(gapless = it, pauseAfterEachTrack = !it)) } ) },
+        )
+        MochiListRow(
+            title = "每首播完暂停",
+            trailing = { MochiSwitch(checked = settings.pauseAfterEachTrack, onCheckedChange = { onSettingsChange(settings.copy(pauseAfterEachTrack = it, gapless = !it)) } ) },
         )
         MochiListSliderRow(
             value = settings.crossfadeMs / 12_000f,
             onValueChange = { onSettingsChange(settings.copy(crossfadeMs = (it * 12_000f).toInt())) },
             title = "交叉淡化",
             valueText = if (settings.crossfadeMs == 0) "关闭" else "${settings.crossfadeMs / 1000} 秒",
-            supportingText = "曲末按剩余时间淡出，拖回中段后音量恢复。",
+            supportingText = "非同专辑曲目在结尾重叠播放。同专辑默认连续衔接。",
         )
         MochiListRow(
             title = "跳过静音",
@@ -279,13 +284,14 @@ private fun AudioPage(
             onSelect = { onSettingsChange(settings.copy(channelMode = if (it == 1) "mono" else "stereo")) },
         )
         MochiListRow(
-            title = "USB 首选设备",
-            trailing = { MochiSwitch(checked = settings.exclusiveUsb, onCheckedChange = { onSettingsChange(settings.copy(exclusiveUsb = it)) } ) },
+            title = "USB 输出",
+            subtitle = "在下方选择偏好设备。是否独占或 bit-perfect 以实际路径为准，当前不能确认。",
+            value = if (settings.preferredDeviceId >= 0) "已选偏好" else "系统默认",
         )
         MochiListRow(
-            title = "DSD 解码为 PCM",
-            subtitle = "系统路径无法输出原生 DSD",
-            trailing = { MochiSwitch(checked = settings.dsdDop, onCheckedChange = { onSettingsChange(settings.copy(dsdDop = it)) } ) },
+            title = "DSD 源",
+            subtitle = "播放时显示来源格式与实际解码器。未实测前不标记原生 DSD 或 DoP。",
+            value = "以播放信息为准",
         )
     }
     MochiListSection(header = "输出设备") {
@@ -423,8 +429,14 @@ private fun NetworkPage(
         MochiListRow(title = "添加 NAS 源", onClick = onAddNas)
         MochiListRow(title = "扫描局域网 DLNA", onClick = onScanDlna)
         MochiListRow(
-            title = "Chromecast",
-            trailing = { MochiSwitch(checked = settings.chromecast, onCheckedChange = { onSettingsChange(settings.copy(chromecast = it)) } ) },
+            title = "DLNA 投送",
+            subtitle = "扫描只列出接收器，必须再选择设备并确认后才会投送。",
+            trailing = { MochiSwitch(checked = settings.dlnaCast, onCheckedChange = { onSettingsChange(settings.copy(dlnaCast = it)) } ) },
+        )
+        MochiListRow(
+            title = "Google Cast",
+            subtitle = "与 DLNA 分开。当前构建未接入 Cast SDK，因此不提供投送。",
+            value = "不可用",
         )
         MochiListRow(
             title = "MusicBrainz 标签",
@@ -457,6 +469,7 @@ private fun PrivacyPage(
         )
         MochiListRow(
             title = "频谱可视化",
+            subtitle = "在播放页打开频谱后，从本机解码 PCM 分析。无法观察时会说明原因。",
             trailing = { MochiSwitch(checked = settings.visualizer, onCheckedChange = { onSettingsChange(settings.copy(visualizer = it)) } ) },
         )
     }

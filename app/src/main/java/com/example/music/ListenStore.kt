@@ -96,30 +96,16 @@ object ListenStats {
         now: Long,
         limit: Int = 12,
     ): List<Song> {
-        val counted = records.filter { it.counted }
-        if (counted.isEmpty()) return emptyList()
-        val byId = songs.associateBy { it.id }
-        val artistScore = mutableMapOf<String, Long>()
-        val albumScore = mutableMapOf<String, Long>()
-        counted.forEach { record ->
-            val song = byId[record.songId] ?: return@forEach
-            artistScore[song.primaryArtist] = (artistScore[song.primaryArtist] ?: 0L) + record.listenMs
-            albumScore[song.album] = (albumScore[song.album] ?: 0L) + record.listenMs
+        val events = records.map { record ->
+            RecEvent(
+                songId = record.songId,
+                at = record.lastPlayedAt,
+                listenMs = record.listenMs,
+                completed = record.durationMs > 0L && record.furthestMs >= (record.durationMs * 0.9).toLong(),
+                skipped = record.counted && record.furthestMs < ListenStats.ShortPlayMs,
+            )
         }
-        val topArtists = artistScore.entries.sortedByDescending { it.value }.take(4).map { it.key }.toSet()
-        val topAlbums = albumScore.entries.sortedByDescending { it.value }.take(4).map { it.key }.toSet()
-        val recentIds = records
-            .filter { now - it.lastPlayedAt < 6 * 60 * 60 * 1000L }
-            .map { it.songId }
-            .toSet()
-        val listened = records.associateBy { it.songId }
-        return songs.filter { song ->
-            song.id !in recentIds &&
-                (song.primaryArtist in topArtists || song.album in topAlbums) &&
-                (listened[song.id]?.furthestMs ?: 0L) < ((song.durationSeconds * 1000L) * 0.6).toLong()
-        }.sortedByDescending { song ->
-            (artistScore[song.primaryArtist] ?: 0L) + (albumScore[song.album] ?: 0L)
-        }.take(limit)
+        return RecommendEngine.rank(songs, events, now, limit = limit).map { it.song }
     }
 
     fun featuredAlbums(records: Collection<ListenRecord>, songs: List<Song>, limit: Int = 8): List<Album> {

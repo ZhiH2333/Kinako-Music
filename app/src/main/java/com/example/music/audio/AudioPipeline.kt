@@ -81,27 +81,54 @@ object AudioPipeline {
         }.getOrNull()
     }
 
+    fun hardwareEqBands(sessionId: Int): FloatArray {
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return floatArrayOf()
+        return runCatching {
+            val eq = Equalizer(0, sessionId)
+            val centers = FloatArray(eq.numberOfBands.toInt()) { index ->
+                eq.getCenterFreq(index.toShort()) / 1000f
+            }
+            eq.release()
+            centers
+        }.getOrDefault(floatArrayOf())
+    }
+
     fun describePath(
         song: Song?,
         settings: AppSettings,
         device: OutputDevice?,
         decoderName: String,
+        observedSampleRate: Int = 0,
+        observedChannels: Int = 0,
     ): AudioPathInfo {
-        val exclusive = settings.exclusiveUsb && device?.isUsb == true
-        val dsp = buildList {
-            if (settings.replayGain) add("ReplayGain")
-            if (settings.equalizerEnabled) add("EQ")
-            if (settings.channelMode != "stereo") add(settings.channelMode)
-            add("音量")
-        }.joinToString(" → ")
+        val dspActive = PcmAudioEngine.dsp.settings
+        val dsp = settings.dspOrder.split(',').map { it.trim() }.filter { stage ->
+            when (stage) {
+                "replaygain" -> dspActive.replayGain
+                "eq" -> dspActive.equalizerEnabled || dspActive.parametric
+                "channel" -> dspActive.mono
+                "volume" -> true
+                else -> false
+            }
+        }.joinToString(" → ").ifBlank { "直通" }
+        val decoder = decoderName.ifBlank { "未知" }
+        val rate = observedSampleRate.takeIf { it > 0 } ?: 0
+        val preferred = device?.name ?: "未指定偏好"
         return AudioPathInfo(
-            inputFormat = song?.let { "${it.formatLabel} ${it.sampleRate.takeIf { sr -> sr > 0 } ?: "?"}Hz" } ?: "无",
-            decoder = decoderName,
+            inputFormat = song?.let { "${it.formatLabel} ${it.sampleRate.takeIf { sr -> sr > 0 } ?: "未知"}Hz" } ?: "无",
+            decoder = decoder,
             dsp = dsp,
-            outputDevice = device?.name ?: "系统默认",
-            sampleRate = song?.sampleRate ?: 0,
-            exclusive = exclusive,
-            mixerNote = if (exclusive) "USB 设备优先独占" else "系统混音路径",
+            outputDevice = preferred,
+            sampleRate = rate,
+            exclusive = false,
+            mixerNote = buildString {
+                append("实际输出采样率：")
+                append(if (rate > 0) "${rate}Hz" else "未知")
+                append(" · 声道：")
+                append(if (observedChannels > 0) observedChannels.toString() else "未知")
+                append(" · 系统混音路径，不能视为 bit-perfect 或独占")
+                if (settings.followSampleRate) append(" · 跟随采样率仅表示不主动改偏好，硬件是否匹配未知")
+            },
         )
     }
 

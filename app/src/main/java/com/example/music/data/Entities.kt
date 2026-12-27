@@ -140,6 +140,17 @@ data class PlaylistTrackEntity(
 data class QueueItemEntity(
     @PrimaryKey val position: Int,
     val trackId: String,
+    val entryId: String = "",
+)
+
+@Entity(tableName = "queue_meta")
+data class QueueMetaEntity(
+    @PrimaryKey val id: Int = 1,
+    val playOrder: String = "",
+    val currentEntryId: String? = null,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: String = "All",
+    val version: Long = 0L,
 )
 
 @Entity(tableName = "bookmarks")

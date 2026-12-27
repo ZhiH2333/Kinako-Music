@@ -107,6 +107,7 @@ import ui.feice.mochi.effect.elastic.mochiPressDeform
 import ui.feice.mochi.navigation.MochiNavHost
 import ui.feice.mochi.navigation.MochiPageTransition
 import ui.feice.mochi.navigation.MochiTabScaffold
+import ui.feice.mochi.navigation.mochiNavSharedElement
 import ui.feice.mochi.navigation.mochiNavSource
 import ui.feice.mochi.navigation.rememberMochiNavigator
 import ui.feice.mochi.navigation.rememberMochiTabScaffoldState
@@ -122,6 +123,7 @@ import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 private const val RouteHome = "home"
 private const val RoutePlayer = "player"
 private const val RouteSettings = "settings"
+private const val RouteAlbum = "album"
 private const val SourceNowPlaying = "now-playing"
 private const val SourceSettings = "settings"
 
@@ -179,6 +181,13 @@ private fun MusicApp() {
     val listenStore = remember { ListenStore(context) }
     val settings by settingsStore.settings.collectAsStateWithLifecycle(AppSettings())
     var visualMode by rememberSaveable { mutableStateOf(settings.defaultVisualMode) }
+    var visualModeReady by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(settings.defaultVisualMode) {
+        if (!visualModeReady) {
+            visualMode = settings.defaultVisualMode
+            visualModeReady = true
+        }
+    }
     var records by remember { mutableStateOf(listenStore.loadRecords()) }
 
     var library by remember { mutableStateOf<List<Song>>(emptyList()) }
@@ -222,6 +231,9 @@ private fun MusicApp() {
     var relocateSong by remember { mutableStateOf<Song?>(null) }
     var coverSong by remember { mutableStateOf<Song?>(null) }
     var renamePlaylistId by remember { mutableStateOf<String?>(null) }
+    var renamePlaylistDraft by remember { mutableStateOf("") }
+    var musicBrainzChoices by remember { mutableStateOf<List<com.example.music.network.MusicBrainzCandidate>>(emptyList()) }
+    var bookmarkRows by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
     val albumSheetState = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     val toast = rememberMochiToastState()
     val scope = rememberCoroutineScope()
@@ -292,6 +304,18 @@ private fun MusicApp() {
                 toast.show("已更换封面")
             }
             coverSong = null
+        }
+    }
+    val playlistExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val text = com.example.music.library.PlaylistIo.toM3u(library)
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } != null
+                }.getOrDefault(false)
+            }
+            toast.show(if (ok) "已导出播放列表，可用导入重新读取" else "导出失败")
         }
     }
     val playlistImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -383,27 +407,46 @@ private fun MusicApp() {
         onDispose { context.contentResolver.unregisterContentObserver(observer) }
     }
 
-    LaunchedEffect(settings) {
-        visualMode = settings.defaultVisualMode
+    LaunchedEffect(settings.playbackSpeed, settings.playbackPitch) {
         playback.setSpeedPitch(settings.playbackSpeed, settings.playbackPitch)
+    }
+    LaunchedEffect(
+        settings.replayGain,
+        settings.equalizerEnabled,
+        settings.eqBands,
+        settings.channelMode,
+        settings.preferredDeviceId,
+        settings.skipSilence,
+        settings.gapless,
+        settings.pauseAfterEachTrack,
+        settings.crossfadeMs,
+        settings.parametricEq,
+        settings.dspOrder,
+    ) {
         playback.applyAudioSettings()
+    }
+    LaunchedEffect(settings.httpApiEnabled, settings.httpApiLan, settings.httpApiToken) {
         if (settings.httpApiEnabled && settings.httpApiToken.isBlank()) {
-            scope.launch {
-                settingsStore.update { it.copy(httpApiToken = java.util.UUID.randomUUID().toString()) }
-            }
-        }
-        app.startApiIfNeeded(settings.httpApiEnabled, settings.httpApiLan, settings.httpApiToken)
-        if (settings.floatingLyrics && Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(context)) {
-            context.startActivity(
-                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")),
-            )
+            settingsStore.update { it.copy(httpApiToken = java.util.UUID.randomUUID().toString()) }
+        } else {
+            app.startApiIfNeeded(settings.httpApiEnabled, settings.httpApiLan, settings.httpApiToken)
         }
     }
 
-    val queue = playbackState.queueIds.mapNotNull { id -> library.find { it.id == id } }.ifEmpty { library }
-    val currentSong = playbackState.currentId?.let { id -> library.find { it.id == id } }
+    val libraryById = remember(library) { library.associateBy { it.id } }
+    val queue = if (!playbackState.queueLoaded) {
+        emptyList()
+    } else {
+        playbackState.queueIds.mapNotNull { id -> libraryById[id] }
+    }
+    val currentSong = playbackState.currentId?.let { id -> libraryById[id] }
         ?: queue.getOrNull(playbackState.index)
         ?: placeholderSong
+    LaunchedEffect(currentSong.id) {
+        bookmarkRows = if (currentSong.id == placeholderSong.id) emptyList() else {
+            repository.bookmarks(currentSong.id).map { it.positionMs to it.label }
+        }
+    }
     val player = PlayerState(
         index = playbackState.index.coerceIn(0, (queue.size - 1).coerceAtLeast(0)),
         isPlaying = playbackState.isPlaying,
@@ -449,7 +492,9 @@ private fun MusicApp() {
         currentSong.takeIf { it.id != placeholderSong.id },
         settings,
         outputs.firstOrNull { it.id == settings.preferredDeviceId } ?: outputs.firstOrNull(),
-        decoderName = if (currentSong.lossless) "FFmpeg / Media3" else "Media3",
+        decoderName = playbackState.decoderName,
+        observedSampleRate = playbackState.sampleRate,
+        observedChannels = playbackState.channels,
     )
 
     suspend fun enrichSong(song: Song, force: Boolean = false) {
@@ -648,30 +693,9 @@ private fun MusicApp() {
         }
     }
 
-    val lyricQueueKey = library.joinToString(separator = ",") { it.id }
-    LaunchedEffect(lyricQueueKey, currentSong.id, settings.autoFetchLyrics, settings.lyricsOffsetMs, currentSong.lyricsOffsetMs) {
-        if (library.isEmpty()) return@LaunchedEffect
-        val ordered = buildList {
-            library.firstOrNull { it.id == currentSong.id }?.let(::add)
-            library.filter { it.id != currentSong.id }.forEach(::add)
-        }
-        ordered.forEach { song -> loadLyrics(song, force = false, localOnly = true) }
-        if (!settings.autoFetchLyrics) return@LaunchedEffect
-        library.firstOrNull { it.id == currentSong.id }?.let { loadLyrics(it, force = false) }
-    }
-
-    LaunchedEffect(currentEnrichment.lyrics, playbackState.positionMs, settings.floatingLyrics, settings.lockScreenLyrics) {
-        val line = currentEnrichment.lyrics.getOrNull(
-            activeLyricIndex(currentEnrichment.lyrics, playbackState.positionMs),
-        )?.text.orEmpty()
-        if (settings.lockScreenLyrics) playback.setLyricLine(line) else playback.setLyricLine("")
-        if (!settings.floatingLyrics) {
-            context.stopService(Intent(context, FloatingLyricsService::class.java))
-            return@LaunchedEffect
-        }
-        context.startService(
-            Intent(context, FloatingLyricsService::class.java).putExtra(FloatingLyricsService.EXTRA_TEXT, line),
-        )
+    LaunchedEffect(currentSong.id, settings.autoFetchLyrics, settings.lyricsOffsetMs, currentSong.lyricsOffsetMs) {
+        if (currentSong.id == placeholderSong.id) return@LaunchedEffect
+        loadLyrics(currentSong, force = false, localOnly = !settings.autoFetchLyrics)
     }
 
     val materials = if (settings.glassMaterials) mochiGlassMaterials() else MochiMaterials()
@@ -729,7 +753,10 @@ private fun MusicApp() {
             bitmap = bitmaps[currentSong.id],
             accentColor = currentAccent,
             visualMode = visualMode,
-            onVisualModeChange = { visualMode = it },
+            onVisualModeChange = {
+                visualMode = it
+                playback.setSpectrumEnabled(it == PlayerVisualMode.Spectrum)
+            },
             onCollapse = onCollapse,
             onPrevious = { playback.skipPrevious() },
             onToggle = { playback.toggle() },
@@ -757,15 +784,22 @@ private fun MusicApp() {
                 }
             },
             bitmaps = bitmaps,
+            artistLabel = currentSong.artist,
+            onOpenArtist = { artistDetail = currentSong.displayAlbumArtist },
+            outputLabel = outputs.firstOrNull { it.id == settings.preferredDeviceId }?.name ?: "系统默认 · 音频信息",
+            onOpenAudioInfo = {
+                nav.push(RouteSettings, MochiPageTransition.MochiCardLift, from = SourceSettings)
+            },
+            bookmarks = bookmarkRows,
+            onSeekBookmark = { playback.seekToMs(it) },
+            onSeekMs = { playback.seekToMs(it) },
             onPlayNext = {
                 playback.playNext(currentSong.id)
-                toast.show("已设为下一首播放")
             },
             onRemoveFromQueue = { idx -> playback.removeAt(idx) },
             onClearQueue = { playback.clearQueue() },
             onAppend = {
                 playback.append(currentSong.id)
-                toast.show("已加入播放队列")
             },
             onRate = { rating ->
                 scope.launch {
@@ -786,9 +820,14 @@ private fun MusicApp() {
                     abArmed = true
                     toast.show("已标记 A 点，再次点击设置 B 点")
                 } else {
-                    playback.setAbLoop(abStart, playbackState.positionMs)
+                    val end = playbackState.positionMs
+                    if (abStart == null || end <= abStart!!) {
+                        toast.show("B 点必须晚于 A 点")
+                    } else {
+                        playback.setAbLoop(abStart, end)
+                        toast.show("A-B 循环已开启")
+                    }
                     abArmed = false
-                    toast.show("A-B 循环已开启")
                 }
             },
             onCycleSpeed = {
@@ -805,8 +844,12 @@ private fun MusicApp() {
             onMoveQueue = { from, to -> playback.move(from, to) },
             onSaveQueue = {
                 scope.launch {
-                    val name = "队列 ${System.currentTimeMillis() % 10000}"
-                    repository.savePlaylist("pl-$name", name, playbackState.queueIds.ifEmpty { queue.map { it.id } })
+                    if (playbackState.queueIds.isEmpty()) {
+                        toast.show("队列为空，无法保存")
+                        return@launch
+                    }
+                    val name = "队列 ${java.util.UUID.randomUUID().toString().take(8)}"
+                    repository.savePlaylist("pl-${java.util.UUID.randomUUID()}", name, playbackState.queueIds)
                     playlistPairs = repository.playlists().map { it.id to it.name }
                     toast.show("已保存当前队列")
                 }
@@ -914,6 +957,23 @@ private fun MusicApp() {
                             coverSong = detailSong
                             coverLauncher.launch("image/*")
                         },
+                        onLookupMusicBrainz = if (settings.musicBrainz) {
+                            {
+                                scope.launch {
+                                    val song = detailSong ?: return@launch
+                                    val found = withContext(Dispatchers.IO) {
+                                        com.example.music.network.MusicBrainzClient.candidates(song)
+                                    }
+                                    if (found.isEmpty()) {
+                                        toast.show("MusicBrainz 没有返回候选")
+                                    } else {
+                                        musicBrainzChoices = found
+                                    }
+                                }
+                            }
+                        } else {
+                            { toast.show("请先在设置中打开 MusicBrainz 标签") }
+                        },
                         onRelocate = if (detailSong?.missing == true) {
                             {
                                 relocateSong = detailSong
@@ -941,7 +1001,11 @@ private fun MusicApp() {
                                 toast.show("已加入播放列表")
                             }
                         },
-                        onOpenSmart = {},
+                        onOpenSmart = { kind ->
+                            collectionTitle = kind.title
+                            collectionSongs = SmartPlaylists.builtin(kind, library)
+                            playlistPickSongs = emptyList()
+                        },
                         onBack = { playlistPickSongs = emptyList() },
                     )
                     nasOpen -> NasForm(
@@ -986,6 +1050,12 @@ private fun MusicApp() {
                         musicRoot = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC),
                         onBack = { toolsOpen = false },
                         onMessage = { toast.show(it) },
+                        onHideFromLibrary = { hidden ->
+                            scope.launch {
+                                repository.hideTracks(hidden.map { it.id })
+                                library = repository.allSongs()
+                            }
+                        },
                     )
                     statsReport != null -> StatsScreen(
                         report = statsReport!!,
@@ -1047,7 +1117,7 @@ private fun MusicApp() {
                             onCreate = {
                                 scope.launch {
                                     val name = "播放列表 ${playlistPairs.size + 1}"
-                                    repository.savePlaylist("pl-${System.currentTimeMillis()}", name, emptyList())
+                                    repository.savePlaylist("pl-${java.util.UUID.randomUUID()}", name, emptyList())
                                     playlistPairs = repository.playlists().map { it.id to it.name }
                                 }
                             },
@@ -1058,12 +1128,8 @@ private fun MusicApp() {
                                 }
                             },
                             onRename = { id ->
-                                scope.launch {
-                                    val current = playlistPairs.find { it.first == id }?.second ?: "播放列表"
-                                    repository.renamePlaylist(id, "$current 改")
-                                    playlistPairs = repository.playlists().map { it.id to it.name }
-                                    toast.show("已重命名")
-                                }
+                                renamePlaylistId = id
+                                renamePlaylistDraft = playlistPairs.find { it.first == id }?.second.orEmpty()
                             },
                             onImport = { playlistImportLauncher.launch(arrayOf("*/*")) },
                         )
@@ -1074,19 +1140,17 @@ private fun MusicApp() {
                             onPlaylists = { browseMode = 3 },
                             onSaveQueue = {
                                 scope.launch {
-                                    val name = "队列 ${System.currentTimeMillis() % 10000}"
-                                    repository.savePlaylist("pl-$name", name, playbackState.queueIds.ifEmpty { queue.map { it.id } })
+                                    if (playbackState.queueIds.isEmpty()) {
+                                        toast.show("队列为空，无法保存")
+                                        return@launch
+                                    }
+                                    val name = "队列 ${java.util.UUID.randomUUID().toString().take(8)}"
+                                    repository.savePlaylist("pl-${java.util.UUID.randomUUID()}", name, playbackState.queueIds)
                                     playlistPairs = repository.playlists().map { it.id to it.name }
                                     toast.show("已保存当前队列")
                                 }
                             },
-                            onExport = {
-                                scope.launch {
-                                    val file = File(context.filesDir, "library.m3u")
-                                    file.writeText(com.example.music.library.PlaylistIo.toM3u(library))
-                                    toast.show("已导出 ${file.name}")
-                                }
-                            },
+                            onExport = { playlistExportLauncher.launch("kinako-library.m3u") },
                         )
                     }
                     else -> Row(Modifier.fillMaxSize()) {
@@ -1100,9 +1164,6 @@ private fun MusicApp() {
                                         fetchingAll = fetchingAll,
                                         scanning = scanning,
                                         onSettingsChange = { updated ->
-                                            if (updated.defaultVisualMode != settings.defaultVisualMode) {
-                                                visualMode = updated.defaultVisualMode
-                                            }
                                             scope.launch { settingsStore.update { updated } }
                                         },
                                         onRefreshAllMetadata = ::refreshAllMetadata,
@@ -1169,22 +1230,13 @@ private fun MusicApp() {
                                             scope.launch {
                                                 val found = withContext(Dispatchers.IO) { NasSources.discoverDlna() }
                                                 if (found.isEmpty()) {
-                                                    toast.show("没有发现 DLNA 设备")
+                                                    toast.show("没有发现 DLNA 媒体服务器")
                                                     return@launch
                                                 }
                                                 val tracks = withContext(Dispatchers.IO) { NasSources.browseDlna(found.first()) }
                                                 val count = repository.addRemoteLibrary("dlna", "DLNA", "dlna", found.first(), tracks)
                                                 library = repository.allSongs()
-                                                val renderers = withContext(Dispatchers.IO) { NasSources.discoverRenderers() }
-                                                val current = currentSong
-                                                if (settings.chromecast && renderers.isNotEmpty() && current.mediaUri.isNotBlank()) {
-                                                    val casted = withContext(Dispatchers.IO) {
-                                                        NasSources.castToRenderer(renderers.first(), current.mediaUri, current.title)
-                                                    }
-                                                    toast.show(if (casted) "已投送到 DLNA 渲染器" else "已加入 DLNA 曲库，$count 首")
-                                                } else {
-                                                    toast.show("已加入 DLNA 曲库，$count 首")
-                                                }
+                                                toast.show("已加入 DLNA 曲库，$count 首。扫描不会向任何设备投送。")
                                             }
                                         },
                                         onAddNas = { nasOpen = true },
@@ -1233,6 +1285,27 @@ private fun MusicApp() {
 
                                     RoutePlayer -> playerScreen { nav.pop() }()
 
+                                    RouteAlbum -> {
+                                        val album = detailAlbum
+                                        if (album == null) {
+                                            nav.pop()
+                                        } else {
+                                            AlbumDetailScreen(
+                                                album = album,
+                                                bitmaps = bitmaps,
+                                                onPlayTrack = { selected, albumTracks -> playSongs(albumTracks, selected) },
+                                                onShuffle = { tracks ->
+                                                    val shuffled = tracks.shuffled()
+                                                    shuffled.firstOrNull()?.let { playSongs(shuffled, it) }
+                                                },
+                                                onBack = {
+                                                    detailAlbum = null
+                                                    nav.pop()
+                                                },
+                                            )
+                                        }
+                                    }
+
                                     else -> Box(Modifier.fillMaxSize()) {
                                         MochiTabScaffold(
                                             items = RootTabs,
@@ -1251,6 +1324,7 @@ private fun MusicApp() {
                                                     onPlaySong = { song -> playSongs(library, song) },
                                                     onOpenAlbum = { album ->
                                                         detailAlbum = album
+                                                        nav.push(RouteAlbum, MochiPageTransition.MochiCardLift, from = "album-${album.id}")
                                                     },
                                                     onResumeSong = { song, positionMs ->
                                                         playSongs(library, song)
@@ -1333,7 +1407,7 @@ private fun MusicApp() {
                                                             library = repository.allSongs()
                                                         }
                                                     },
-                                                    onBatchQueue = { songs -> songs.forEach { playback.append(it.id) } },
+                                                    onBatchQueue = { songs -> playback.appendAll(songs.map { it.id }) },
                                                     onBatchPlaylist = { songs -> playlistPickSongs = songs },
                                                     onRequestPermission = ::requestLibraryAccess,
                                                     onRescan = { scanNonce += 1 },
@@ -1347,6 +1421,7 @@ private fun MusicApp() {
                                                     onQueryChange = { albumSearchQuery = it },
                                                     onOpenAlbum = { album ->
                                                         detailAlbum = album
+                                                        nav.push(RouteAlbum, MochiPageTransition.MochiCardLift, from = "album-${album.id}")
                                                     },
                                                 )
                                             }
@@ -1372,20 +1447,6 @@ private fun MusicApp() {
                                 }
                             }
 
-                            if (!wide && detailAlbum != null) {
-                                Box(Modifier.fillMaxSize()) {
-                                AlbumDetailScreen(
-                                    album = detailAlbum!!,
-                                    bitmaps = bitmaps,
-                                    onPlayTrack = { selected, albumTracks -> playSongs(albumTracks, selected) },
-                                    onShuffle = { tracks ->
-                                        val shuffled = tracks.shuffled()
-                                        shuffled.firstOrNull()?.let { playSongs(shuffled, it) }
-                                    },
-                                    onBack = { detailAlbum = null },
-                                )
-                                }
-                            }
                         }
                         if (wide && nav.current != RouteSettings) {
                             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -1435,6 +1496,83 @@ private fun MusicApp() {
                     }
                 }
 
+                if (renamePlaylistId != null) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .background(MochiTheme.colorScheme.surfaceContainerHigh)
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text("重命名播放列表")
+                        BasicTextField(
+                            value = renamePlaylistDraft,
+                            onValueChange = { renamePlaylistDraft = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MochiTheme.colorScheme.surface)
+                                .padding(12.dp),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("取消", modifier = Modifier.clickable { renamePlaylistId = null })
+                            Text(
+                                "保存",
+                                modifier = Modifier.clickable {
+                                    val id = renamePlaylistId ?: return@clickable
+                                    val name = renamePlaylistDraft.trim()
+                                    if (name.isBlank()) {
+                                        toast.show("名称不能为空")
+                                        return@clickable
+                                    }
+                                    scope.launch {
+                                        if (repository.playlistNameTaken(name, id)) {
+                                            toast.show("已有同名播放列表")
+                                        } else {
+                                            repository.renamePlaylist(id, name)
+                                            playlistPairs = repository.playlists().map { it.id to it.name }
+                                            renamePlaylistId = null
+                                            toast.show("已重命名")
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+                if (musicBrainzChoices.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .background(MochiTheme.colorScheme.surfaceContainerHigh)
+                            .padding(20.dp),
+                    ) {
+                        Text("选择 MusicBrainz 候选")
+                        musicBrainzChoices.forEach { candidate ->
+                            Text(
+                                "${candidate.title} · ${candidate.artist} · ${candidate.album} ${candidate.year}",
+                                modifier = Modifier
+                                    .padding(vertical = 8.dp)
+                                    .clickable {
+                                        val song = detailSong ?: return@clickable
+                                        scope.launch {
+                                            val updated = song.copy(
+                                                title = candidate.title.ifBlank { song.title },
+                                                artist = candidate.artist.ifBlank { song.artist },
+                                                album = candidate.album.ifBlank { song.album },
+                                                year = candidate.year.ifBlank { song.year },
+                                            )
+                                            repository.updateTags(updated)
+                                            library = repository.allSongs()
+                                            detailSong = library.firstOrNull { it.id == song.id } ?: updated
+                                            musicBrainzChoices = emptyList()
+                                            toast.show("已写入曲库。文件标签需在编辑页保存。")
+                                        }
+                                    },
+                            )
+                        }
+                        Text("取消", modifier = Modifier.clickable { musicBrainzChoices = emptyList() })
+                    }
+                }
                 MochiToastHost(toast)
             }
         }
@@ -1565,7 +1703,7 @@ private fun MiniPlayerAccessory(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(64.dp)
             .background(colors.surfaceContainerHigh, MochiCapsule)
             .mochiNavSource(SourceNowPlaying, cornerRadius = 24.dp, color = colors.surfaceContainerHigh)
             .mochiPressDeform()
@@ -1602,9 +1740,14 @@ private fun MiniPlayerAccessory(
         AlbumArtwork(
             bitmap = bitmap,
             seedColor = accentColor,
-            cornerRadius = 16.dp,
+            cornerRadius = 8.dp,
             iconSize = 16.dp,
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier
+                .size(44.dp)
+                .mochiNavSharedElement(
+                    key = "now-art",
+                    shape = ui.feice.mochi.shape.MochiRoundedRectangle(8.dp),
+                ),
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {

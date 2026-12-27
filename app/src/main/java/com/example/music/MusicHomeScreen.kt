@@ -31,6 +31,7 @@ import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
 import ui.feice.mochi.effect.elastic.mochiPressDeform
+import ui.feice.mochi.navigation.mochiNavSharedElement
 import ui.feice.mochi.navigation.mochiNavSource
 import ui.feice.mochi.theme.MochiTheme
 
@@ -218,7 +219,13 @@ private fun AlbumShelf(
                     seedColor = Color(album.seedColorArgb),
                     cornerRadius = 18.dp,
                     iconSize = 40.dp,
-                    modifier = Modifier.size(156.dp),
+                    modifier = Modifier
+                        .size(156.dp)
+                        .mochiNavSource("album-${album.id}", cornerRadius = 18.dp, color = colors.surface)
+                        .mochiNavSharedElement(
+                            key = "album-art-${album.id}",
+                            shape = ui.feice.mochi.shape.MochiRoundedRectangle(18.dp),
+                        ),
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(album.title, style = styles.body, maxLines = 1, overflow = TextOverflow.Ellipsis)

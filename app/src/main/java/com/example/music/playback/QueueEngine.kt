@@ -1,144 +1,289 @@
 package com.example.music.playback
 
 import com.example.music.RepeatMode
+import java.util.UUID
 import kotlin.random.Random
 
-data class QueueSnapshot(
-    val trackIds: List<String> = emptyList(),
-    val index: Int = 0,
-    val repeatMode: RepeatMode = RepeatMode.All,
-    val shuffleOrder: List<Int> = emptyList(),
-) {
-    val currentId: String?
-        get() = trackIds.getOrNull(playIndex())
+data class QueueEntry(
+    val entryId: String,
+    val trackId: String,
+)
 
-    fun playIndex(): Int {
-        if (trackIds.isEmpty()) return 0
-        return if (repeatMode == RepeatMode.Shuffle && shuffleOrder.size == trackIds.size) {
-            shuffleOrder.getOrElse(index) { 0 }.coerceIn(trackIds.indices)
-        } else {
-            index.coerceIn(trackIds.indices)
+data class QueueSnapshot(
+    val entries: List<QueueEntry> = emptyList(),
+    val originalIds: List<String> = emptyList(),
+    val playIds: List<String> = emptyList(),
+    val currentEntryId: String? = null,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.All,
+    val version: Long = 0L,
+) {
+    val trackIds: List<String>
+        get() = originalIds.mapNotNull { id -> entry(id)?.trackId }
+
+    val index: Int
+        get() {
+            val at = playIds.indexOf(currentEntryId)
+            return if (at < 0) 0 else at
         }
+
+    val currentId: String?
+        get() = currentEntryId?.let { entry(it)?.trackId }
+
+    val shuffleOrder: List<Int>
+        get() = if (!shuffleEnabled) {
+            emptyList()
+        } else {
+            playIds.map { id -> originalIds.indexOf(id) }.filter { it >= 0 }
+        }
+
+    fun entry(entryId: String): QueueEntry? = entries.firstOrNull { it.entryId == entryId }
+
+    fun playIndex(): Int = index
+
+    fun visibleEntries(): List<QueueEntry> = playIds.mapNotNull(::entry)
+
+    companion object {
+        fun fromLegacy(
+            trackIds: List<String>,
+            startIndex: Int,
+            mode: RepeatMode,
+            shuffleOrder: List<Int> = emptyList(),
+            entryIds: List<String> = emptyList(),
+        ): QueueSnapshot = QueueEngine.replace(
+            trackIds = trackIds,
+            startIndex = startIndex,
+            mode = mode,
+            entryIds = entryIds,
+            shuffleOrder = shuffleOrder,
+        )
     }
 }
 
 object QueueEngine {
-    fun replace(trackIds: List<String>, startIndex: Int, mode: RepeatMode, random: Random = Random.Default): QueueSnapshot {
-        val ids = trackIds.distinctPreservingOrder()
-        val safeStart = if (ids.isEmpty()) 0 else startIndex.coerceIn(ids.indices)
-        val shuffle = if (mode == RepeatMode.Shuffle) shuffledOrder(ids.size, safeStart, random) else emptyList()
-        val logicalIndex = if (mode == RepeatMode.Shuffle) 0 else safeStart
-        return QueueSnapshot(ids, logicalIndex, mode, shuffle)
-    }
+    fun newEntryId(): String = UUID.randomUUID().toString()
 
-    fun playNext(state: QueueSnapshot, trackId: String): QueueSnapshot {
-        if (state.trackIds.isEmpty()) return replace(listOf(trackId), 0, state.repeatMode)
-        val previousOrder = orderedIds(state)
-        val ids = state.trackIds.toMutableList()
-        val insertAt = (state.playIndex() + 1).coerceAtMost(ids.size)
-        ids.add(insertAt, trackId)
-        return reindex(state.copy(trackIds = ids), keepCurrentId = state.currentId, previousOrder = previousOrder)
-    }
-
-    fun append(state: QueueSnapshot, trackId: String): QueueSnapshot {
-        if (trackId in state.trackIds) return state
-        return reindex(
-            state.copy(trackIds = state.trackIds + trackId),
-            keepCurrentId = state.currentId,
-            previousOrder = orderedIds(state),
+    fun replace(
+        trackIds: List<String>,
+        startIndex: Int,
+        mode: RepeatMode,
+        random: Random = Random.Default,
+        entryIds: List<String> = emptyList(),
+        shuffleOrder: List<Int> = emptyList(),
+    ): QueueSnapshot {
+        if (trackIds.isEmpty()) {
+            return QueueSnapshot(repeatMode = normalizedRepeat(mode), shuffleEnabled = mode == RepeatMode.Shuffle)
+        }
+        val entries = trackIds.mapIndexed { index, trackId ->
+            QueueEntry(entryIds.getOrNull(index) ?: newEntryId(), trackId)
+        }
+        val original = entries.map { it.entryId }
+        val start = startIndex.coerceIn(entries.indices)
+        val shuffle = mode == RepeatMode.Shuffle
+        val play = when {
+            shuffle && shuffleOrder.size == entries.size && shuffleOrder.toSet() == entries.indices.toSet() ->
+                shuffleOrder.map { original[it] }
+            shuffle -> shuffledIds(original, original[start], random)
+            else -> original
+        }
+        val current = if (shuffle) play.first() else original[start]
+        return QueueSnapshot(
+            entries = entries,
+            originalIds = original,
+            playIds = play,
+            currentEntryId = current,
+            shuffleEnabled = shuffle,
+            repeatMode = normalizedRepeat(mode),
+            version = 1L,
         )
     }
 
-    fun insert(state: QueueSnapshot, trackId: String, at: Int): QueueSnapshot {
-        val ids = state.trackIds.toMutableList()
-        ids.add(at.coerceIn(0, ids.size), trackId)
-        return reindex(state.copy(trackIds = ids), keepCurrentId = state.currentId, previousOrder = orderedIds(state))
+    fun playNext(state: QueueSnapshot, trackId: String, entryId: String = newEntryId()): QueueSnapshot {
+        if (state.entries.isEmpty()) {
+            return replace(listOf(trackId), 0, displayMode(state), entryIds = listOf(entryId))
+        }
+        val entry = QueueEntry(entryId, trackId)
+        val current = state.currentEntryId
+        val playAt = state.playIds.indexOf(current).let { if (it < 0) 0 else it + 1 }
+        val originalAt = state.originalIds.indexOf(current).let { if (it < 0) state.originalIds.size else it + 1 }
+        return state.copy(
+            entries = state.entries + entry,
+            originalIds = state.originalIds.toMutableList().also { it.add(originalAt.coerceIn(0, it.size), entryId) },
+            playIds = state.playIds.toMutableList().also { it.add(playAt.coerceIn(0, it.size), entryId) },
+            version = state.version + 1,
+        )
+    }
+
+    fun append(state: QueueSnapshot, trackId: String, entryId: String = newEntryId()): QueueSnapshot {
+        val entry = QueueEntry(entryId, trackId)
+        if (state.entries.isEmpty()) {
+            return replace(listOf(trackId), 0, displayMode(state), entryIds = listOf(entryId))
+        }
+        return state.copy(
+            entries = state.entries + entry,
+            originalIds = state.originalIds + entryId,
+            playIds = state.playIds + entryId,
+            version = state.version + 1,
+        )
+    }
+
+    fun appendAll(state: QueueSnapshot, trackIds: List<String>): QueueSnapshot =
+        trackIds.fold(state) { acc, id -> append(acc, id) }
+
+    fun insert(state: QueueSnapshot, trackId: String, at: Int, entryId: String = newEntryId()): QueueSnapshot {
+        val entry = QueueEntry(entryId, trackId)
+        val playAt = at.coerceIn(0, state.playIds.size)
+        val originalAt = if (state.shuffleEnabled) state.originalIds.size else playAt
+        return state.copy(
+            entries = state.entries + entry,
+            originalIds = state.originalIds.toMutableList().also { it.add(originalAt.coerceIn(0, it.size), entryId) },
+            playIds = state.playIds.toMutableList().also { it.add(playAt, entryId) },
+            currentEntryId = state.currentEntryId ?: entryId,
+            version = state.version + 1,
+        )
     }
 
     fun move(state: QueueSnapshot, from: Int, to: Int): QueueSnapshot {
-        if (from !in state.trackIds.indices) return state
-        val ids = state.trackIds.toMutableList()
-        val item = ids.removeAt(from)
-        ids.add(to.coerceIn(0, ids.size), item)
-        return reindex(state.copy(trackIds = ids), keepCurrentId = state.currentId, previousOrder = orderedIds(state))
+        if (from !in state.playIds.indices) return state
+        val play = state.playIds.toMutableList()
+        val item = play.removeAt(from)
+        val dest = to.coerceIn(0, play.size)
+        play.add(dest, item)
+        val original = if (state.shuffleEnabled) {
+            state.originalIds
+        } else {
+            play
+        }
+        return state.copy(originalIds = original, playIds = play, version = state.version + 1)
     }
 
     fun removeAt(state: QueueSnapshot, at: Int): QueueSnapshot {
-        if (at !in state.trackIds.indices) return state
-        val current = state.currentId
-        val previousOrder = orderedIds(state)
-        val ids = state.trackIds.toMutableList().also { it.removeAt(at) }
-        return reindex(state.copy(trackIds = ids), keepCurrentId = current, previousOrder = previousOrder)
+        val entryId = state.playIds.getOrNull(at) ?: return state
+        return removeEntry(state, entryId)
+    }
+
+    fun removeEntry(state: QueueSnapshot, entryId: String): QueueSnapshot {
+        if (state.entry(entryId) == null) return state
+        val playIndex = state.playIds.indexOf(entryId)
+        val nextCurrent = when {
+            state.currentEntryId != entryId -> state.currentEntryId
+            else -> state.playIds.getOrNull(playIndex + 1) ?: state.playIds.getOrNull(playIndex - 1)
+        }
+        val entries = state.entries.filterNot { it.entryId == entryId }
+        if (entries.isEmpty()) {
+            return QueueSnapshot(
+                shuffleEnabled = state.shuffleEnabled,
+                repeatMode = state.repeatMode,
+                version = state.version + 1,
+            )
+        }
+        return state.copy(
+            entries = entries,
+            originalIds = state.originalIds.filterNot { it == entryId },
+            playIds = state.playIds.filterNot { it == entryId },
+            currentEntryId = nextCurrent?.takeIf { id -> entries.any { it.entryId == id } } ?: entries.first().entryId,
+            version = state.version + 1,
+        )
     }
 
     fun select(state: QueueSnapshot, trackId: String): QueueSnapshot {
-        val playIndex = state.trackIds.indexOf(trackId)
-        if (playIndex < 0) return state
-        val logical = if (state.repeatMode == RepeatMode.Shuffle && state.shuffleOrder.isNotEmpty()) {
-            state.shuffleOrder.indexOf(playIndex).takeIf { it >= 0 } ?: 0
-        } else {
-            playIndex
-        }
-        return state.copy(index = logical)
+        val entryId = state.playIds.firstOrNull { state.entry(it)?.trackId == trackId } ?: return state
+        return selectEntry(state, entryId)
+    }
+
+    fun selectEntry(state: QueueSnapshot, entryId: String): QueueSnapshot {
+        if (state.entry(entryId) == null) return state
+        return state.copy(currentEntryId = entryId, version = state.version + 1)
     }
 
     fun setMode(state: QueueSnapshot, mode: RepeatMode, random: Random = Random.Default): QueueSnapshot {
-        if (mode == state.repeatMode) return state
-        val currentPlay = state.playIndex()
-        val shuffle = if (mode == RepeatMode.Shuffle) shuffledOrder(state.trackIds.size, currentPlay, random) else emptyList()
-        val logical = if (mode == RepeatMode.Shuffle) 0 else currentPlay
-        return state.copy(repeatMode = mode, shuffleOrder = shuffle, index = logical)
+        val shuffle = mode == RepeatMode.Shuffle
+        if (shuffle == state.shuffleEnabled && normalizedRepeat(mode) == state.repeatMode && mode != RepeatMode.Shuffle) {
+            return state
+        }
+        return setShuffle(state, shuffle, random).copy(repeatMode = normalizedRepeat(mode), version = state.version + 1)
+    }
+
+    fun setShuffle(state: QueueSnapshot, enabled: Boolean, random: Random = Random.Default): QueueSnapshot {
+        if (enabled == state.shuffleEnabled) return state
+        val current = state.currentEntryId
+        val play = if (enabled) {
+            shuffledIds(state.originalIds, current, random)
+        } else {
+            state.originalIds
+        }
+        return state.copy(
+            playIds = play,
+            shuffleEnabled = enabled,
+            currentEntryId = current?.takeIf { it in play } ?: play.firstOrNull(),
+            version = state.version + 1,
+        )
+    }
+
+    fun setRepeat(state: QueueSnapshot, mode: RepeatMode): QueueSnapshot {
+        val repeat = if (mode == RepeatMode.Shuffle) RepeatMode.All else mode
+        if (repeat == state.repeatMode) return state
+        return state.copy(repeatMode = repeat, version = state.version + 1)
     }
 
     fun next(state: QueueSnapshot, ended: Boolean = false): QueueSnapshot {
-        if (state.trackIds.isEmpty()) return state
+        if (state.playIds.isEmpty()) return state
         if (ended && state.repeatMode == RepeatMode.One) return state
-        val last = state.trackIds.lastIndex
-        val nextLogical = state.index + 1
-        return when (state.repeatMode) {
-            RepeatMode.Sequential -> if (state.index >= last) state else state.copy(index = nextLogical)
-            RepeatMode.One, RepeatMode.All, RepeatMode.Shuffle -> state.copy(index = nextLogical.mod(state.trackIds.size))
+        val at = state.index
+        val last = state.playIds.lastIndex
+        return when {
+            state.repeatMode == RepeatMode.Sequential && at >= last -> state
+            else -> {
+                val nextId = state.playIds[(at + 1).mod(state.playIds.size)]
+                state.copy(currentEntryId = nextId, version = state.version + 1)
+            }
         }
     }
 
     fun previous(state: QueueSnapshot): QueueSnapshot {
-        if (state.trackIds.isEmpty()) return state
-        return state.copy(index = (state.index - 1).mod(state.trackIds.size))
+        if (state.playIds.isEmpty()) return state
+        val prevId = state.playIds[(state.index - 1).mod(state.playIds.size)]
+        return state.copy(currentEntryId = prevId, version = state.version + 1)
     }
 
-    fun orderedIds(state: QueueSnapshot): List<String> {
-        if (state.repeatMode == RepeatMode.Shuffle && state.shuffleOrder.size == state.trackIds.size) {
-            return state.shuffleOrder.map { state.trackIds[it] }
-        }
-        return state.trackIds
-    }
+    fun orderedIds(state: QueueSnapshot): List<String> =
+        state.playIds.mapNotNull { state.entry(it)?.trackId }
 
-    private fun reindex(
-        state: QueueSnapshot,
-        keepCurrentId: String?,
-        previousOrder: List<String>,
+    fun orderedEntryIds(state: QueueSnapshot): List<String> = state.playIds
+
+    fun displayMode(state: QueueSnapshot): RepeatMode =
+        if (state.shuffleEnabled) RepeatMode.Shuffle else state.repeatMode
+
+    fun restore(
+        entries: List<QueueEntry>,
+        originalIds: List<String>,
+        playIds: List<String>,
+        currentEntryId: String?,
+        shuffleEnabled: Boolean,
+        repeatMode: RepeatMode,
+        version: Long = 1L,
     ): QueueSnapshot {
-        val current = keepCurrentId?.let { id -> state.trackIds.indexOf(id) }?.takeIf { it >= 0 } ?: 0
-        if (state.repeatMode != RepeatMode.Shuffle) {
-            return state.copy(index = current.coerceAtLeast(0), shuffleOrder = emptyList())
-        }
-        val remaining = state.trackIds.filter { it != keepCurrentId }
-        val preserved = previousOrder.filter { it in remaining }.distinct()
-        val appended = remaining.filter { it !in preserved }
-        val ordered = listOfNotNull(keepCurrentId?.takeIf { it in state.trackIds }) + preserved + appended
-        val shuffle = ordered.map { state.trackIds.indexOf(it) }
-        return state.copy(index = 0, shuffleOrder = shuffle)
+        val known = entries.map { it.entryId }.toSet()
+        val original = originalIds.filter { it in known }.ifEmpty { entries.map { it.entryId } }
+        val play = playIds.filter { it in known }.ifEmpty { original }
+        val current = currentEntryId?.takeIf { it in play } ?: play.firstOrNull()
+        return QueueSnapshot(
+            entries = entries.filter { it.entryId in original.toSet() },
+            originalIds = original,
+            playIds = play,
+            currentEntryId = current,
+            shuffleEnabled = shuffleEnabled,
+            repeatMode = if (repeatMode == RepeatMode.Shuffle) RepeatMode.All else repeatMode,
+            version = version,
+        )
     }
 
-    private fun shuffledOrder(size: Int, currentPlayIndex: Int, random: Random): List<Int> {
-        if (size <= 0) return emptyList()
-        val rest = (0 until size).filter { it != currentPlayIndex }.shuffled(random)
-        return listOf(currentPlayIndex.coerceIn(0, size - 1)) + rest
+    private fun shuffledIds(ids: List<String>, current: String?, random: Random): List<String> {
+        if (ids.isEmpty()) return emptyList()
+        val head = current?.takeIf { it in ids } ?: ids.first()
+        return listOf(head) + ids.filter { it != head }.shuffled(random)
     }
 
-    private fun List<String>.distinctPreservingOrder(): List<String> {
-        val seen = LinkedHashSet<String>()
-        forEach { seen += it }
-        return seen.toList()
-    }
+    private fun normalizedRepeat(mode: RepeatMode): RepeatMode =
+        if (mode == RepeatMode.Shuffle) RepeatMode.All else mode
 }
