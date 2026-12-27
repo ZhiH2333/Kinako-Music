@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import com.example.music.audio.AudioPathInfo
 import com.example.music.audio.OutputDevice
 import kotlinx.collections.immutable.persistentListOf
@@ -62,19 +63,22 @@ fun SettingsScreen(
     onOpenDuplicates: () -> Unit = {},
     onScanLoudness: () -> Unit = {},
     sleepRemainingMs: Long = 0L,
+    initialPage: String = "Home",
 ) {
-    var page by rememberSaveable { mutableIntStateOf(SettingsPage.Home.ordinal) }
+    var page by rememberSaveable {
+        mutableIntStateOf(SettingsPage.entries.firstOrNull { it.name == initialPage }?.ordinal ?: SettingsPage.Home.ordinal)
+    }
     val current = SettingsPage.entries.getOrElse(page) { SettingsPage.Home }
     val title = when (current) {
-        SettingsPage.Home -> "设置"
-        SettingsPage.Appearance -> "外观"
-        SettingsPage.Playback -> "播放"
-        SettingsPage.Audio -> "音质与输出"
-        SettingsPage.Lyrics -> "歌词与封面"
-        SettingsPage.Library -> "曲库"
-        SettingsPage.Network -> "网络与投送"
-        SettingsPage.Privacy -> "隐私与扩展"
-        SettingsPage.About -> "关于"
+        SettingsPage.Home -> stringResource(R.string.settings_title)
+        SettingsPage.Appearance -> stringResource(R.string.settings_appearance)
+        SettingsPage.Playback -> stringResource(R.string.settings_playback)
+        SettingsPage.Audio -> stringResource(R.string.settings_audio)
+        SettingsPage.Lyrics -> stringResource(R.string.settings_lyrics)
+        SettingsPage.Library -> stringResource(R.string.settings_library)
+        SettingsPage.Network -> stringResource(R.string.settings_network)
+        SettingsPage.Privacy -> stringResource(R.string.settings_privacy)
+        SettingsPage.About -> stringResource(R.string.settings_about)
     }
     MochiCompactTitleScaffold(
         title = title,
@@ -119,19 +123,19 @@ fun SettingsScreen(
 private fun SettingsHome(onOpen: (SettingsPage) -> Unit) {
     var query by rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
     val rows = listOf(
-        "外观与动态" to SettingsPage.Appearance,
-        "播放与音讯" to SettingsPage.Playback,
-        "音质与输出" to SettingsPage.Audio,
-        "歌词" to SettingsPage.Lyrics,
-        "曲库与来源" to SettingsPage.Library,
-        "网络与投送" to SettingsPage.Network,
-        "隐私与储存" to SettingsPage.Privacy,
-        "关于" to SettingsPage.About,
+        stringResource(R.string.settings_appearance) to SettingsPage.Appearance,
+        stringResource(R.string.settings_playback) to SettingsPage.Playback,
+        stringResource(R.string.settings_audio) to SettingsPage.Audio,
+        stringResource(R.string.settings_lyrics) to SettingsPage.Lyrics,
+        stringResource(R.string.settings_library) to SettingsPage.Library,
+        stringResource(R.string.settings_network) to SettingsPage.Network,
+        stringResource(R.string.settings_privacy) to SettingsPage.Privacy,
+        stringResource(R.string.settings_about) to SettingsPage.About,
     ).filter { query.isBlank() || it.first.contains(query, ignoreCase = true) }
     ui.feice.mochi.basic.MochiTextField(
         value = query,
         onValueChange = { query = it },
-        placeholder = "搜索设置",
+        placeholder = stringResource(R.string.settings_search),
     )
     MochiListSection {
         rows.forEach { (title, page) ->
@@ -142,9 +146,9 @@ private fun SettingsHome(onOpen: (SettingsPage) -> Unit) {
 
 @Composable
 private fun AppearancePage(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit) {
-    MochiListSection(header = "主题", footer = "封面取色会跟着当前歌曲变化。") {
+    MochiListSection(header = stringResource(R.string.theme_section), footer = stringResource(R.string.theme_footer)) {
         MochiListPickerRow(
-            title = "界面语言",
+            title = stringResource(R.string.settings_language),
             options = persistentListOf("跟随系统", "简体中文", "繁體中文", "English"),
             selectedIndex = when (settings.uiLanguage) {
                 "zh-CN" -> 1
@@ -158,35 +162,35 @@ private fun AppearancePage(settings: AppSettings, onSettingsChange: (AppSettings
             },
         )
         MochiListRow(
-            title = "减少动态",
+            title = stringResource(R.string.settings_reduce_motion),
             trailing = { MochiSwitch(checked = settings.reduceMotion, onCheckedChange = { onSettingsChange(settings.copy(reduceMotion = it)) } ) },
         )
         MochiListPickerRow(
-            title = "主题",
+            title = stringResource(R.string.settings_theme),
             options = ThemeLabels,
             selectedIndex = settings.themeMode.ordinal,
             onSelect = { onSettingsChange(settings.copy(themeMode = ThemeMode.entries[it])) },
         )
         MochiListRow(
-            title = "动态封面取色",
+            title = stringResource(R.string.settings_dynamic_color),
             trailing = { MochiSwitch(checked = settings.dynamicAlbumColor, onCheckedChange = { onSettingsChange(settings.copy(dynamicAlbumColor = it)) } ) },
         )
         MochiListRow(
-            title = "纯黑背景",
+            title = stringResource(R.string.settings_pure_black),
             trailing = { MochiSwitch(checked = settings.pureBlackDark, onCheckedChange = { onSettingsChange(settings.copy(pureBlackDark = it)) } ) },
         )
         MochiListRow(
-            title = "玻璃材质",
+            title = stringResource(R.string.settings_glass),
             trailing = { MochiSwitch(checked = settings.glassMaterials, onCheckedChange = { onSettingsChange(settings.copy(glassMaterials = it)) } ) },
         )
         MochiListPickerRow(
-            title = "色彩风格",
+            title = stringResource(R.string.settings_palette),
             options = PaletteLabels,
             selectedIndex = settings.palette.ordinal,
             onSelect = { onSettingsChange(settings.copy(palette = PaletteChoice.entries[it])) },
         )
         MochiListPickerRow(
-            title = "默认播放视图",
+            title = stringResource(R.string.settings_default_view),
             options = DefaultModeLabels,
             selectedIndex = settings.defaultVisualMode.ordinal.coerceIn(0, DefaultModeLabels.lastIndex),
             onSelect = { onSettingsChange(settings.copy(defaultVisualMode = PlayerVisualMode.entries[it])) },
@@ -358,40 +362,40 @@ private fun LyricsPage(
     fetchingAll: Boolean,
     onRefreshAllMetadata: () -> Unit,
 ) {
-    MochiListSection(footer = "在线歌词默认关闭。打开后只搜当前曲，也可在播放页手动挑选。") {
+    MochiListSection(footer = stringResource(R.string.lyrics_footer)) {
         MochiListRow(
-            title = "自动补全封面",
+            title = stringResource(R.string.settings_auto_artwork),
             trailing = { MochiSwitch(checked = settings.autoFetchMetadata, onCheckedChange = { onSettingsChange(settings.copy(autoFetchMetadata = it)) } ) },
         )
         MochiListRow(
-            title = "自动搜寻歌词",
+            title = stringResource(R.string.settings_auto_lyrics),
             trailing = { MochiSwitch(checked = settings.autoFetchLyrics, onCheckedChange = { onSettingsChange(settings.copy(autoFetchLyrics = it)) } ) },
         )
         MochiListRow(
-            title = "同步全部曲目",
+            title = stringResource(R.string.settings_sync_all),
             value = if (fetchingAll) "进行中" else "$enrichedCount/$totalCount",
             loading = fetchingAll,
             onClick = if (fetchingAll) null else onRefreshAllMetadata,
         )
         MochiListRow(
-            title = "悬浮歌词",
+            title = stringResource(R.string.settings_floating_lyrics),
             trailing = { MochiSwitch(checked = settings.floatingLyrics, onCheckedChange = { onSettingsChange(settings.copy(floatingLyrics = it)) } ) },
         )
         MochiListRow(
-            title = "锁屏歌词",
+            title = stringResource(R.string.settings_lock_lyrics),
             trailing = { MochiSwitch(checked = settings.lockScreenLyrics, onCheckedChange = { onSettingsChange(settings.copy(lockScreenLyrics = it)) } ) },
         )
         MochiListRow(
-            title = "省流量",
-            subtitle = "打开后不再预取下一首歌词。",
+            title = stringResource(R.string.settings_data_saver),
+            subtitle = stringResource(R.string.settings_data_saver_sub),
             trailing = { MochiSwitch(checked = settings.dataSaver, onCheckedChange = { onSettingsChange(settings.copy(dataSaver = it)) } ) },
         )
         MochiListSliderRow(
             value = ((settings.lyricsOffsetMs + 2_000L) / 4_000f).coerceIn(0f, 1f),
             onValueChange = { onSettingsChange(settings.copy(lyricsOffsetMs = (it * 4_000f).toLong() - 2_000L)) },
-            title = "歌词偏移",
+            title = stringResource(R.string.settings_lyrics_offset),
             valueText = "${settings.lyricsOffsetMs} ms",
-            supportingText = "正值延后，负值提前。",
+            supportingText = stringResource(R.string.settings_lyrics_offset_help),
         )
     }
 }
@@ -507,8 +511,8 @@ private fun PrivacyPage(
             onClick = onTogglePin,
         )
         MochiListRow(
-            title = "频谱可视化",
-            subtitle = "在播放页打开频谱后，从本机解码 PCM 分析。无法观察时会说明原因。",
+            title = stringResource(R.string.settings_visualizer),
+            subtitle = stringResource(R.string.settings_visualizer_sub),
             trailing = { MochiSwitch(checked = settings.visualizer, onCheckedChange = { onSettingsChange(settings.copy(visualizer = it)) } ) },
         )
     }

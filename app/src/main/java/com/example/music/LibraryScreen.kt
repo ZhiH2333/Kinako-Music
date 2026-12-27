@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.music.library.LibrarySortLogic
 import kotlinx.collections.immutable.persistentListOf
@@ -106,7 +107,7 @@ fun LibraryScreen(
             MochiSearchBar(
                 query = query,
                 onQueryChange = { query = it },
-                placeholder = "搜索歌曲、歌手、专辑、文件夹或歌词",
+                placeholder = stringResource(R.string.library_search),
             )
         },
     ) {
