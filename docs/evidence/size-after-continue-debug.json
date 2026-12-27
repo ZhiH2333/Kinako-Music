@@ -1,0 +1,187 @@
+{
+  "generated_at_utc": "2026-12-27T07:21:06.096164+00:00",
+  "variant": "debug",
+  "java": "openjdk version \"21.0.13.0.3\" 2026-10-24",
+  "archives": [
+    {
+      "path": "app/build/outputs/apk/debug/app-debug.apk",
+      "exists": true,
+      "bytes": 81592014,
+      "sha256": "397e49435832cf1dc856a7efee63a133cb444a42f832f9f7d7963ea0bd7cdcd6",
+      "entry_count": 301,
+      "top20": [
+        {
+          "name": "lib/x86_64/libavcodec.so",
+          "compress_size": 8710480,
+          "file_size": 8710480,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/x86/libavcodec.so",
+          "compress_size": 6607272,
+          "file_size": 6607272,
+          "compress_type": 0
+        },
+        {
+          "name": "classes.dex",
+          "compress_size": 6148426,
+          "file_size": 16042340,
+          "compress_type": 8
+        },
+        {
+          "name": "lib/arm64-v8a/libavcodec.so",
+          "compress_size": 5703968,
+          "file_size": 5703968,
+          "compress_type": 0
+        },
+        {
+          "name": "classes19.dex",
+          "compress_size": 5509318,
+          "file_size": 12886796,
+          "compress_type": 8
+        },
+        {
+          "name": "lib/armeabi-v7a/libavcodec.so",
+          "compress_size": 5472676,
+          "file_size": 5472676,
+          "compress_type": 0
+        },
+        {
+          "name": "classes18.dex",
+          "compress_size": 4870703,
+          "file_size": 12243040,
+          "compress_type": 8
+        },
+        {
+          "name": "classes17.dex",
+          "compress_size": 4416302,
+          "file_size": 10668592,
+          "compress_type": 8
+        },
+        {
+          "name": "lib/x86/libass.so",
+          "compress_size": 2991892,
+          "file_size": 2991892,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/x86_64/libass.so",
+          "compress_size": 2914184,
+          "file_size": 2914184,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/arm64-v8a/libass.so",
+          "compress_size": 2663904,
+          "file_size": 2663904,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/x86_64/libavformat.so",
+          "compress_size": 2647768,
+          "file_size": 2647768,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/x86/libavformat.so",
+          "compress_size": 2576576,
+          "file_size": 2576576,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/arm64-v8a/libavformat.so",
+          "compress_size": 2494664,
+          "file_size": 2494664,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/armeabi-v7a/libass.so",
+          "compress_size": 2482748,
+          "file_size": 2482748,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/armeabi-v7a/libavformat.so",
+          "compress_size": 2201664,
+          "file_size": 2201664,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/x86_64/libswscale.so",
+          "compress_size": 1656264,
+          "file_size": 1656264,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/x86/libswscale.so",
+          "compress_size": 1319512,
+          "file_size": 1319512,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/arm64-v8a/libswscale.so",
+          "compress_size": 1125360,
+          "file_size": 1125360,
+          "compress_type": 0
+        },
+        {
+          "name": "lib/x86_64/libavutil.so",
+          "compress_size": 909888,
+          "file_size": 909888,
+          "compress_type": 0
+        }
+      ],
+      "summary": {
+        "buckets": {
+          "native_lib": {
+            "compress": 57112008,
+            "raw": 57112008,
+            "count": 36
+          },
+          "dex": {
+            "compress": 22068565,
+            "raw": 54622368,
+            "count": 19
+          },
+          "other": {
+            "compress": 1243840,
+            "raw": 1381424,
+            "count": 15
+          },
+          "resources.arsc": {
+            "compress": 394516,
+            "raw": 394516,
+            "count": 1
+          },
+          "assets": {
+            "compress": 308545,
+            "raw": 1013975,
+            "count": 12
+          },
+          "meta_inf": {
+            "compress": 31372,
+            "raw": 86715,
+            "count": 85
+          },
+          "res_other": {
+            "compress": 66161,
+            "raw": 141110,
+            "count": 133
+          }
+        },
+        "abi_compress": {
+          "x86_64": 17348400,
+          "x86": 14681284,
+          "arm64-v8a": 13173648,
+          "armeabi-v7a": 11908676
+        }
+      },
+      "apkanalyzer": "com.example.music\t2\t0.2\n"
+    }
+  ],
+  "notes": [
+    "resources.arsc is the compiled resource table, not a language pack.",
+    "Universal APK size is not the same as a single-device download.",
+    "Unknown measurements stay unknown."
+  ]
+}
