@@ -11,8 +11,10 @@ class AlarmReceiver : BroadcastReceiver() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(EXTRA_AUTOPLAY, true)
         }
-        context.startActivity(launch)
-        context.startService(Intent(context, PlaybackService::class.java))
+        context.startService(
+            Intent(context, PlaybackService::class.java).putExtra(EXTRA_AUTOPLAY, true),
+        )
+        runCatching { context.startActivity(launch) }
     }
 
     companion object {
