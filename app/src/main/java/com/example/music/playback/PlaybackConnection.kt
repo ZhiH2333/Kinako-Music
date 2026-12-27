@@ -214,10 +214,13 @@ class PlaybackConnection(context: Context) {
         )
     }
 
-    fun setSpectrumEnabled(enabled: Boolean) {
+    fun setSpectrumEnabled(enabled: Boolean, foreground: Boolean = true) {
         send(
             PlaybackService.CMD_SPECTRUM,
-            Bundle().apply { putBoolean(PlaybackService.EXTRA_SPECTRUM_ON, enabled) },
+            Bundle().apply {
+                putBoolean(PlaybackService.EXTRA_SPECTRUM_ON, enabled)
+                putBoolean(PlaybackService.EXTRA_SPECTRUM_FOREGROUND, foreground)
+            },
         )
     }
 

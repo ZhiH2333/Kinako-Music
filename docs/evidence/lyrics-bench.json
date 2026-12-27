@@ -1,0 +1,92 @@
+[
+  {
+    "root": "build/synth-library/n100",
+    "count": 100,
+    "coldSearch": {
+      "samples": 60,
+      "p50Ms": 0.193,
+      "p95Ms": 0.216,
+      "meanMs": 0.233
+    },
+    "coldSidecar": {
+      "samples": 60,
+      "p50Ms": 0.015,
+      "p95Ms": 0.03,
+      "meanMs": 0.152
+    },
+    "warmSearch": {
+      "samples": 60,
+      "p50Ms": 0.192,
+      "p95Ms": 3.07,
+      "meanMs": 0.543
+    },
+    "warmCache": {
+      "samples": 60,
+      "p50Ms": 0.0,
+      "p95Ms": 0.001,
+      "meanMs": 0.0
+    },
+    "host": "jvm-or-python",
+    "note": "Python host measurement of generated catalog/sidecars. Not a device timing."
+  },
+  {
+    "root": "build/synth-library/n1000",
+    "count": 1000,
+    "coldSearch": {
+      "samples": 60,
+      "p50Ms": 2.095,
+      "p95Ms": 7.78,
+      "meanMs": 3.584
+    },
+    "coldSidecar": {
+      "samples": 60,
+      "p50Ms": 0.048,
+      "p95Ms": 0.073,
+      "meanMs": 0.051
+    },
+    "warmSearch": {
+      "samples": 60,
+      "p50Ms": 2.023,
+      "p95Ms": 7.313,
+      "meanMs": 3.027
+    },
+    "warmCache": {
+      "samples": 60,
+      "p50Ms": 0.0,
+      "p95Ms": 0.001,
+      "meanMs": 0.001
+    },
+    "host": "jvm-or-python",
+    "note": "Python host measurement of generated catalog/sidecars. Not a device timing."
+  },
+  {
+    "root": "build/synth-library/n10000",
+    "count": 10000,
+    "coldSearch": {
+      "samples": 60,
+      "p50Ms": 20.989,
+      "p95Ms": 25.337,
+      "meanMs": 21.569
+    },
+    "coldSidecar": {
+      "samples": 60,
+      "p50Ms": 0.104,
+      "p95Ms": 0.127,
+      "meanMs": 0.109
+    },
+    "warmSearch": {
+      "samples": 60,
+      "p50Ms": 20.086,
+      "p95Ms": 22.673,
+      "meanMs": 20.871
+    },
+    "warmCache": {
+      "samples": 60,
+      "p50Ms": 0.001,
+      "p95Ms": 0.002,
+      "meanMs": 0.001
+    },
+    "host": "jvm-or-python",
+    "note": "Python host measurement of generated catalog/sidecars. Not a device timing."
+  }
+]

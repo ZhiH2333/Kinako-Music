@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
@@ -163,7 +164,7 @@ fun MusicHomeScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                MochiButton(onClick = onShuffleAll) { Text("随机播放全部") }
+                MochiButton(onClick = onShuffleAll) { Text(stringResource(R.string.home_shuffle_all)) }
             }
 
             MochiListSection(header = "资料库") {

@@ -82,6 +82,8 @@ class PlaybackService : MediaLibraryService() {
     private var decoderName: String = "未知"
     private var lastQueueVersionSaved: Long = -1L
     @Volatile private var spectrumWanted: Boolean = false
+    @Volatile private var spectrumForeground: Boolean = true
+    @Volatile private var visualizerPref: Boolean = true
     @Volatile private var cachedCrossfadeMs: Int = 0
     private var crossfadeJob: Job? = null
     private var lyricJob: Job? = null
@@ -348,13 +350,7 @@ class PlaybackService : MediaLibraryService() {
             } else if (crossfadePlayer != null && cachedCrossfadeMs > 0) {
                 crossfadePlayer?.play()
             }
-            if (!isPlaying) {
-                PcmAudioEngine.tap.capturing = false
-                analyzer.reset()
-                SpectrumStore.publish(null)
-            } else if (spectrumWanted) {
-                PcmAudioEngine.tap.capturing = true
-            }
+            refreshSpectrumCapture()
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -458,12 +454,10 @@ class PlaybackService : MediaLibraryService() {
             }
             CMD_SPECTRUM -> {
                 spectrumWanted = args.getBoolean(EXTRA_SPECTRUM_ON, false)
-                val allow = spectrumWanted && player.isPlaying && settingsStore.current().visualizer
-                PcmAudioEngine.tap.capturing = allow
-                if (!allow) {
-                    analyzer.reset()
-                    SpectrumStore.publish(null)
+                if (args.containsKey(EXTRA_SPECTRUM_FOREGROUND)) {
+                    spectrumForeground = args.getBoolean(EXTRA_SPECTRUM_FOREGROUND, true)
                 }
+                refreshSpectrumCapture()
             }
         }
         persistProgress()
@@ -570,7 +564,25 @@ class PlaybackService : MediaLibraryService() {
             volume = 1f,
         )
         cachedCrossfadeMs = settings.crossfadeMs
+        visualizerPref = settings.visualizer
+        refreshSpectrumCapture()
         player.currentMediaItem?.mediaId?.let { applyTrackGain(it) }
+    }
+
+    private fun refreshSpectrumCapture() {
+        val allow = SpectrumCapturePolicy.shouldCapture(
+            spectrumWanted = spectrumWanted,
+            visualizerPref = visualizerPref,
+            playing = player.isPlaying,
+            uiVisible = spectrumWanted,
+            foreground = spectrumForeground,
+            pcmObservable = true,
+        )
+        PcmAudioEngine.tap.capturing = allow
+        if (!allow) {
+            analyzer.reset()
+            SpectrumStore.publish(null)
+        }
     }
 
     private fun startAbWatcher() {
@@ -734,45 +746,57 @@ class PlaybackService : MediaLibraryService() {
 
     private fun applyCrossfadeTick() {
         val fade = cachedCrossfadeMs
-        if (fade <= 0 || player.duration <= 0 || !player.isPlaying) {
-            if (crossfadePlayer?.isPlaying == true && fade <= 0) {
-                crossfadePlayer?.stop()
-                player.volume = 1f
-            }
-            return
-        }
-        val remain = player.duration - player.currentPosition
         val nextIndex = queue.index + 1
-        val nextEntry = queue.playIds.getOrNull(nextIndex) ?: return
-        val nextSong = queue.entry(nextEntry)?.trackId?.let { songsById[it] } ?: return
+        val nextEntry = queue.playIds.getOrNull(nextIndex)
+        val nextSong = nextEntry?.let { queue.entry(it)?.trackId }?.let { songsById[it] }
         val currentSong = queue.currentId?.let { songsById[it] }
-        if (currentSong != null && currentSong.album == nextSong.album && currentSong.displayAlbumArtist == nextSong.displayAlbumArtist) {
+        val sameAlbum = currentSong != null && nextSong != null &&
+            CrossfadeEngine.sameAlbumSkip(
+                currentSong.album,
+                currentSong.displayAlbumArtist,
+                nextSong.album,
+                nextSong.displayAlbumArtist,
+            )
+        val incoming = crossfadePlayer
+        val tick = CrossfadeEngine.tick(
+            fadeMs = fade,
+            durationMs = player.duration,
+            positionMs = player.currentPosition,
+            playing = player.isPlaying,
+            paused = !player.isPlaying,
+            sameAlbum = sameAlbum || nextSong == null,
+            incomingPlaying = incoming?.isPlaying == true,
+            incomingPositionMs = incoming?.currentPosition ?: 0L,
+        )
+        if (tick.stopIncoming && !tick.handover) {
+            incoming?.stop()
+            player.volume = 1f
             return
         }
-        if (remain in 1 until fade) {
-            val other = crossfadePlayer ?: run {
-                val dsp = com.example.music.audio.DspProcessor().also { fadeDsp = it }
-                val tap = com.example.music.audio.PcmTapProcessor().also { fadeTap = it }
-                dsp.settings = PcmAudioEngine.dsp.settings
-                buildPlayer(dsp, tap).also { crossfadePlayer = it }
-            }
-            if (other.currentMediaItem?.mediaId != nextEntry) {
-                other.setMediaItem(nextSong.toMediaItem(nextEntry))
-                other.prepare()
-                other.play()
-            }
-            val t = 1f - remain.toFloat() / fade.toFloat()
-            player.volume = (1f - t).coerceIn(0f, 1f)
-            other.volume = t.coerceIn(0f, 1f)
-            if (remain < 80) {
-                val handover = other.currentPosition.coerceAtLeast(0L)
-                other.volume = 1f
-                player.volume = 1f
-                player.seekTo(nextIndex, handover)
-                other.stop()
-            }
-        } else if (crossfadePlayer?.isPlaying == true && remain >= fade) {
-            crossfadePlayer?.pause()
+        if (!tick.overlapping) {
+            if (tick.stopIncoming) incoming?.pause()
+            if (!player.isPlaying) incoming?.pause()
+            return
+        }
+        val other = incoming ?: run {
+            val dsp = com.example.music.audio.DspProcessor().also { fadeDsp = it }
+            val tap = com.example.music.audio.PcmTapProcessor().also { fadeTap = it }
+            dsp.settings = PcmAudioEngine.dsp.settings
+            buildPlayer(dsp, tap).also { crossfadePlayer = it }
+        }
+        if (nextSong != null && nextEntry != null && (tick.startIncoming || other.currentMediaItem?.mediaId != nextEntry)) {
+            other.setMediaItem(nextSong.toMediaItem(nextEntry))
+            other.prepare()
+            other.play()
+        }
+        player.volume = tick.outgoingVolume
+        other.volume = tick.incomingVolume
+        if (tick.handover && nextEntry != null) {
+            val handoverAt = other.currentPosition.coerceAtLeast(0L)
+            other.volume = 1f
+            player.volume = 1f
+            player.seekTo(nextIndex, handoverAt)
+            other.stop()
         }
     }
 
@@ -875,6 +899,7 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_CLEAR_QUEUE = "kinako.clear_queue"
         const val CMD_LYRIC_LINE = "kinako.lyric_line"
         const val CMD_SPECTRUM = "kinako.spectrum"
+        const val EXTRA_SPECTRUM_FOREGROUND = "spectrum_foreground"
         const val CMD_SELECT = "kinako.select"
         const val EXTRA_IDS = "ids"
         const val EXTRA_START_ID = "startId"

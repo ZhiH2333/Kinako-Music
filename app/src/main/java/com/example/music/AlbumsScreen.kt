@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiIconButton
@@ -73,7 +74,7 @@ fun AlbumsScreen(
             MochiSearchBar(
                 query = searchQuery,
                 onQueryChange = onQueryChange,
-                placeholder = "搜索专辑或艺人",
+                placeholder = stringResource(R.string.albums_search),
             )
         },
     ) {

@@ -8,7 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.music.R
 import com.example.music.Song
 import com.example.music.providers.AndroidProviderRegistry
 import com.example.music.providers.NcsBookmark
@@ -73,8 +75,8 @@ fun DiscoveryScreen(
         )
     }
     MochiCompactTitleScaffold(title = "探索", navigationIcon = { MochiBackButton(onClick = onBack) }) {
-        MochiListSection(header = "统一搜索", footer = "先搜本机。关闭探索后仍可使用本机搜索。") {
-            MochiTextField(value = query, onValueChange = { query = it }, placeholder = "搜索歌曲、艺人或来源")
+        MochiListSection(header = stringResource(R.string.discovery_search), footer = stringResource(R.string.discovery_offline)) {
+            MochiTextField(value = query, onValueChange = { query = it }, placeholder = stringResource(R.string.discovery_search_hint))
         }
         pages.forEach { page ->
             MochiListSection(header = page.sourceInstanceId) {

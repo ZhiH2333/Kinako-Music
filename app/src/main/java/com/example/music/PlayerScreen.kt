@@ -60,7 +60,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -79,7 +81,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.max
@@ -167,6 +171,7 @@ fun PlayerScreen(
     val favorite = state.isFavorite(song.id)
     val styles = MochiTheme.textStyles
     val queueSheet = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
+    val practiceSheet = rememberMochiSheetState(detents = listOf(MochiSheetDetent.Medium))
     var menuOpen by remember { mutableStateOf(false) }
     var ratingOpen by remember { mutableStateOf(false) }
     val menuItems = remember {
@@ -259,7 +264,7 @@ fun PlayerScreen(
                         content = Color.White,
                     ),
                 ) {
-                    MochiLucideIcon("chevron-down", size = 20.dp, contentDescription = "收起播放页")
+                    MochiLucideIcon("chevron-down", size = 20.dp, contentDescription = stringResource(R.string.player_collapse))
                 }
 
                 Text(
@@ -283,14 +288,14 @@ fun PlayerScreen(
                         when (index) {
                             0 -> onAppend()
                             1 -> onPlayNext()
-                            2 -> onBookmark()
+                            2 -> practiceSheet.show()
                             3 -> onCycleSpeed()
                             4 -> ratingOpen = true
                         }
                     },
                     size = 44.dp,
                 ) {
-                    MochiLucideIcon("ellipsis", size = 20.dp, tint = Color.White, contentDescription = "更多")
+                    MochiLucideIcon("ellipsis", size = 20.dp, tint = Color.White, contentDescription = stringResource(R.string.player_more))
                 }
             }
 
@@ -518,7 +523,7 @@ fun PlayerScreen(
                                 content = if (lyricsActive) Color.White else Color.White.copy(alpha = 0.72f),
                             ),
                         ) {
-                            MochiLucideIcon("message-square-quote", size = 20.dp, contentDescription = "切换歌词视图")
+                            MochiLucideIcon("message-square-quote", size = 20.dp, contentDescription = stringResource(R.string.player_lyrics))
                         }
 
                         val spectrumActive = visualMode == PlayerVisualMode.Spectrum
@@ -532,7 +537,7 @@ fun PlayerScreen(
                                 content = if (spectrumActive) Color.White else Color.White.copy(alpha = 0.72f),
                             ),
                         ) {
-                            MochiLucideIcon("audio-lines", size = 20.dp, contentDescription = "频谱")
+                            MochiLucideIcon("audio-lines", size = 20.dp, contentDescription = stringResource(R.string.player_spectrum))
                         }
 
                         MochiIconButton(
@@ -543,7 +548,7 @@ fun PlayerScreen(
                                 content = Color.White.copy(alpha = 0.72f),
                             ),
                         ) {
-                            MochiLucideIcon("list-music", size = 20.dp, contentDescription = "播放队列")
+                            MochiLucideIcon("list-music", size = 20.dp, contentDescription = stringResource(R.string.player_queue))
                         }
                     }
                     Text(
@@ -644,6 +649,52 @@ fun PlayerScreen(
             }
         }
 
+        MochiSheet(state = practiceSheet) {
+            MochiLazySheetScaffold(
+                header = {
+                    MochiSheetHeader(
+                        title = "书签与练习",
+                        actions = {
+                            MochiIconButton(onClick = { practiceSheet.hide() }, size = 44.dp) {
+                                MochiLucideIcon("x", size = 18.dp, contentDescription = "关闭练习")
+                            }
+                        },
+                    )
+                },
+            ) {
+                item {
+                    MochiListSection(footer = "点书签只跳转一次。A 点与 B 点必须按时间顺序。") {
+                        MochiListRow(
+                            title = "添加当前书签",
+                            subtitle = formatTimeMs(currentMs),
+                            onClick = onBookmark,
+                        )
+                        MochiListRow(
+                            title = "A-B 练习",
+                            subtitle = "第一次标记 A，第二次标记 B",
+                            onClick = onToggleAb,
+                        )
+                    }
+                    MochiListSection(header = "本书签") {
+                        if (bookmarks.isEmpty()) {
+                            MochiListRow(title = "还没有书签", subtitle = "播放到想练的位置后添加")
+                        } else {
+                            bookmarks.forEach { (position, label) ->
+                                MochiListRow(
+                                    title = label.ifBlank { "书签" },
+                                    subtitle = formatTimeMs(position),
+                                    onClick = {
+                                        onSeekBookmark(position)
+                                        practiceSheet.hide()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (ratingOpen) {
             Row(
                 modifier = Modifier
@@ -717,7 +768,7 @@ private fun KaraokeLyricText(
     text: String,
     fontSize: Float,
     opacity: Float,
-    fill: Float,
+    filledChars: Float,
     focused: Boolean,
 ) {
     val style = TextStyle(
@@ -730,15 +781,24 @@ private fun KaraokeLyricText(
         Text(text = text, style = style, color = Color.White.copy(alpha = opacity))
         return
     }
+    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     Box {
         Text(text = text, style = style, color = Color.White.copy(alpha = 0.38f))
-        Text(
+        BasicText(
             text = text,
-            style = style,
-            color = Color.White,
+            style = style.copy(color = Color.White),
+            onTextLayout = { layout = it },
             modifier = Modifier.drawWithContent {
-                val clipWidth = size.width * fill.coerceIn(0f, 1f)
-                clipRect(right = clipWidth) {
+                val current = layout
+                if (current == null) {
+                    this@drawWithContent.drawContent()
+                    return@drawWithContent
+                }
+                val clips = LyricGlyphClip.asComposeRects(current, filledChars)
+                if (clips.isEmpty()) return@drawWithContent
+                val path = Path()
+                clips.forEach { rect -> path.addRect(rect) }
+                clipPath(path) {
                     this@drawWithContent.drawContent()
                 }
             },
@@ -794,7 +854,7 @@ private fun LyricLineRow(
     translationSize: Float,
     contentWidth: Float,
     cascadeOffset: Float,
-    karaokeFill: Float = 0f,
+    karaokeFilledChars: Float = 0f,
     onClick: () -> Unit,
 ) {
     val distance = abs(index - focus)
@@ -869,7 +929,7 @@ private fun LyricLineRow(
                 text = line.text,
                 fontSize = fontSize,
                 opacity = if (isFocus) 1f else opacity,
-                fill = if (isFocus) karaokeFill else 0f,
+                filledChars = if (isFocus) karaokeFilledChars else 0f,
                 focused = isFocus,
             )
             val translation = line.translation
@@ -1120,12 +1180,12 @@ private fun LyricsStage(
                         translationSize = translationSize,
                         contentWidth = contentWidth,
                         cascadeOffset = cascade.value,
-                        karaokeFill = lines.getOrNull(index)?.let { current ->
+                        karaokeFilledChars = lines.getOrNull(index)?.let { current ->
                             if (current.words.isEmpty()) {
-                                if (index == activeIndex) 1f else 0f
+                                if (index == activeIndex) current.text.length.toFloat() else 0f
                             } else {
                                 val next = lines.getOrNull(index + 1)?.timeMs ?: durationMs.coerceAtLeast(current.timeMs + 4_000L)
-                                karaokeFill(current, lyricFillEndMs(current, next), currentMs)
+                                karaokeFilledChars(current, lyricFillEndMs(current, next), currentMs)
                             }
                         } ?: 0f,
                         onClick = {
