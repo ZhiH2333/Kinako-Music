@@ -9,9 +9,17 @@ import com.example.music.data.MusicDatabase
 import com.example.music.data.PlayHistoryEntity
 import com.example.music.data.PlaylistEntity
 import com.example.music.data.PlaylistTrackEntity
+import com.example.music.data.QueueItemEntity
+import com.example.music.data.QueueMetaEntity
 import com.example.music.data.ScanStateEntity
 import com.example.music.data.TrackEntity
+import com.example.music.playback.QueueEngine
+import com.example.music.playback.QueueEntry
+import com.example.music.playback.QueueSnapshot
+import com.example.music.RepeatMode
 import java.io.File
+import androidx.room.withTransaction
+
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -175,17 +183,63 @@ class LibraryRepository(context: Context) {
 
     suspend fun saveQueue(ids: List<String>) = dao.replaceQueue(ids)
 
+    suspend fun saveQueueSnapshot(snapshot: QueueSnapshot) {
+        val items = snapshot.originalIds.mapIndexed { index, entryId ->
+            QueueItemEntity(index, snapshot.entry(entryId)?.trackId.orEmpty(), entryId)
+        }
+        dao.replaceQueueEntries(
+            items,
+            QueueMetaEntity(
+                playOrder = snapshot.playIds.joinToString(","),
+                currentEntryId = snapshot.currentEntryId,
+                shuffleEnabled = snapshot.shuffleEnabled,
+                repeatMode = snapshot.repeatMode.name,
+                version = snapshot.version,
+            ),
+        )
+    }
+
     suspend fun loadQueue(): List<String> = dao.queueItems().map { it.trackId }
+
+    suspend fun loadQueueSnapshot(): QueueSnapshot {
+        val items = dao.queueItems()
+        if (items.isEmpty()) return QueueSnapshot()
+        val entries = items.map { item ->
+            QueueEntry(item.entryId.ifBlank { "legacy-${item.position}-${item.trackId}" }, item.trackId)
+        }
+        val meta = dao.queueMeta()
+        val original = entries.map { it.entryId }
+        val play = meta?.playOrder?.split(",")?.filter { it.isNotBlank() }.orEmpty().ifEmpty { original }
+        val repeat = meta?.repeatMode?.let { runCatching { RepeatMode.valueOf(it) }.getOrNull() } ?: RepeatMode.All
+        return QueueEngine.restore(
+            entries = entries,
+            originalIds = original,
+            playIds = play,
+            currentEntryId = meta?.currentEntryId,
+            shuffleEnabled = meta?.shuffleEnabled == true,
+            repeatMode = repeat,
+            version = meta?.version ?: 1L,
+        )
+    }
+
+    suspend fun hideTracks(ids: List<String>) {
+        ids.forEach { dao.hideTrack(it) }
+    }
 
     suspend fun playlists() = dao.playlists()
 
     fun observePlaylists() = dao.observePlaylists()
 
     suspend fun savePlaylist(id: String, name: String, trackIds: List<String>, smartRule: String? = null) {
-        dao.upsertPlaylist(PlaylistEntity(id, name, smartRule, updatedAt = System.currentTimeMillis()))
-        dao.clearPlaylistTracks(id)
-        dao.insertPlaylistTracks(trackIds.mapIndexed { index, trackId -> PlaylistTrackEntity(id, trackId, index) })
+        db.withTransaction {
+            dao.upsertPlaylist(PlaylistEntity(id, name, smartRule, updatedAt = System.currentTimeMillis()))
+            dao.clearPlaylistTracks(id)
+            dao.insertPlaylistTracks(trackIds.mapIndexed { index, trackId -> PlaylistTrackEntity(id, trackId, index) })
+        }
     }
+
+    suspend fun playlistNameTaken(name: String, exceptId: String? = null): Boolean =
+        dao.playlists().any { it.name.equals(name.trim(), ignoreCase = true) && it.id != exceptId }
 
     suspend fun playlistSongs(id: String): List<Song> {
         val ids = dao.playlistTracks(id).map { it.trackId }
@@ -203,6 +257,10 @@ class LibraryRepository(context: Context) {
 
     suspend fun bookmarks(trackId: String) = dao.bookmarks(trackId)
 
+    suspend fun allBookmarks() = dao.allBookmarks()
+
+    suspend fun renameBookmark(id: Long, label: String) = dao.renameBookmark(id, label)
+
     suspend fun deleteBookmark(id: Long) = dao.deleteBookmark(id)
 
     suspend fun missing(): List<Song> = dao.missingTracks().map { it.toSong() }
@@ -212,13 +270,27 @@ class LibraryRepository(context: Context) {
     suspend fun history(limit: Int = 200) = dao.recentHistory(limit)
 
     suspend fun backupTo(file: File, password: String? = null) {
-        MusicDatabase.checkpoint(appContext)
-        val source = appContext.getDatabasePath(MusicDatabase.NAME)
-        if (password.isNullOrBlank()) {
-            source.copyTo(file, overwrite = true)
-        } else {
-            file.writeBytes(BackupCrypto.encrypt(source.readBytes(), password))
+        val (busy, logPages, checkpointed) = MusicDatabase.checkpoint(appContext)
+        if (!BackupIntegrity.checkpointOk(busy, logPages, checkpointed)) {
+            error("数据库正忙，无法生成一致快照")
         }
+        val source = appContext.getDatabasePath(MusicDatabase.NAME)
+        val snapshot = File(file.parentFile, file.name + ".partial")
+        source.copyTo(snapshot, overwrite = true)
+        val check = BackupIntegrity.inspect(snapshot, maxVersion = 4)
+        if (!check.ok) {
+            snapshot.delete()
+            error(check.reason)
+        }
+        if (password.isNullOrBlank()) {
+            snapshot.copyTo(file, overwrite = true)
+        } else {
+            file.writeBytes(BackupCrypto.encrypt(snapshot.readBytes(), password))
+        }
+        snapshot.delete()
+        File(file.parentFile, "listen_stats.json").writeText(
+            File(appContext.filesDir, "listen_stats.json").takeIf { it.exists() }?.readText().orEmpty(),
+        )
     }
 
     suspend fun restoreFrom(file: File, password: String? = null) {
@@ -228,13 +300,40 @@ class LibraryRepository(context: Context) {
         } else {
             raw
         }
-        MusicDatabase.closeAndReset()
+        val check = BackupIntegrity.inspect(bytes, maxVersion = 4)
+        if (!check.ok) error(check.reason)
         val dest = appContext.getDatabasePath(MusicDatabase.NAME)
-        dest.parentFile?.mkdirs()
-        dest.writeBytes(bytes)
-        File(dest.path + "-wal").delete()
-        File(dest.path + "-shm").delete()
-        MusicDatabase.get(appContext)
+        val temp = File(dest.parentFile, "kinako-restore-temp.db")
+        val rollback = File(dest.parentFile, "kinako-library.rollback.db")
+        temp.writeBytes(bytes)
+        val tempCheck = BackupIntegrity.inspect(temp, maxVersion = 4)
+        if (!tempCheck.ok) {
+            temp.delete()
+            error(tempCheck.reason)
+        }
+        MusicDatabase.closeAndReset()
+        if (dest.exists()) dest.copyTo(rollback, overwrite = true)
+        try {
+            dest.parentFile?.mkdirs()
+            temp.copyTo(dest, overwrite = true)
+            File(dest.path + "-wal").delete()
+            File(dest.path + "-shm").delete()
+            val opened = MusicDatabase.get(appContext)
+            opened.openHelper.writableDatabase.query("PRAGMA integrity_check").use { cursor ->
+                val result = if (cursor.moveToFirst()) cursor.getString(0) else "missing"
+                if (!result.equals("ok", ignoreCase = true)) error("还原后完整性检查失败：$result")
+            }
+            opened.dao().trackCount()
+        } catch (error: Exception) {
+            MusicDatabase.closeAndReset()
+            if (rollback.exists()) rollback.copyTo(dest, overwrite = true)
+            File(dest.path + "-wal").delete()
+            File(dest.path + "-shm").delete()
+            MusicDatabase.get(appContext)
+            throw error
+        } finally {
+            temp.delete()
+        }
     }
 
     suspend fun rebuild() {

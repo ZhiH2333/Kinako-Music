@@ -12,9 +12,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.music.Song
+import com.example.music.library.DuplicateGuard
 import com.example.music.tools.FileTools
-import java.io.File
 import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
@@ -25,37 +26,38 @@ import ui.feice.mochi.theme.MochiTheme
 @Composable
 fun ToolsScreen(
     songs: List<Song>,
-    musicRoot: File,
+    musicRoot: java.io.File,
     onBack: () -> Unit,
     onMessage: (String) -> Unit,
+    onHideFromLibrary: (List<Song>) -> Unit = {},
 ) {
     var pending by remember { mutableStateOf<String?>(null) }
-    val preview = remember(songs, musicRoot, pending) {
-        if (pending == "organize") FileTools.previewOrganize(musicRoot, songs).take(8) else emptyList()
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    val organizePlan = remember(songs, musicRoot, pending) {
+        if (pending == "organize") FileTools.planOrganize(musicRoot, songs) else null
+    }
+    val renamePlan = remember(songs, pending) {
+        if (pending == "rename") FileTools.planRename(songs, "{track} - {title}") else null
+    }
+    val duplicatePlans = remember(songs, pending) {
+        if (pending == "dupes") DuplicateGuard.plan(songs) else emptyList()
     }
     MochiCompactTitleScaffold(title = "文件工具", navigationIcon = { MochiBackButton(onClick = onBack) }) {
-        MochiListSection(footer = "整理根目录：${musicRoot.absolutePath}") {
+        MochiListSection(footer = "整理根目录：${musicRoot.absolutePath}。删除原始文件已停用，无法安全恢复时只从曲库隐藏。") {
             MochiListRow(
                 title = "按艺人/专辑整理目录",
-                subtitle = "艺术家/专辑/曲目号 - 标题，执行前需确认",
-                onClick = { pending = "organize" },
+                subtitle = "先预检冲突，默认不执行",
+                onClick = { pending = "organize"; selected = emptySet() },
             )
             MochiListRow(
                 title = "批量重命名",
-                subtitle = "模板 {track} - {title}",
-                onClick = { pending = "rename" },
+                subtitle = "模板 {track} - {title}，冲突项会跳过",
+                onClick = { pending = "rename"; selected = emptySet() },
             )
             MochiListRow(
-                title = "删除重复文件",
-                subtitle = "仅删除可写路径上的重复副本，需确认",
-                onClick = { pending = "dupes" },
-            )
-            MochiListRow(
-                title = "导出文件列表",
-                onClick = {
-                    musicRoot.resolve("file-list.txt").writeText(FileTools.exportFileList(songs))
-                    onMessage("已导出 file-list.txt")
-                },
+                title = "核对疑似重复",
+                subtitle = "先按标签分组，再比对文件内容。默认零勾选。",
+                onClick = { pending = "dupes"; selected = emptySet() },
             )
         }
         pending?.let { action ->
@@ -65,23 +67,54 @@ fun ToolsScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("确认执行这项操作？会改动本地文件。", color = MochiTheme.colorScheme.onSurface)
-                preview.forEach { (song, dest) ->
-                    Text("${song.title} → ${dest.path}", color = MochiTheme.colorScheme.onSurfaceVariant)
-                }
-                MochiButton(onClick = {
-                    val count = when (action) {
-                        "organize" -> FileTools.organize(musicRoot, songs)
-                        "rename" -> FileTools.batchRename(songs, "{track} - {title}")
-                        else -> {
-                            val extras = songs.groupBy { "${it.title}|${it.artist}|${it.durationSeconds}|${it.sizeBytes}" }
-                                .values.filter { it.size > 1 }.flatMap { it.drop(1) }
-                            FileTools.deleteFiles(extras)
+                when (action) {
+                    "dupes" -> {
+                        Text("保留与处理清单。未勾选的文件不会改动。", color = MochiTheme.colorScheme.onSurface)
+                        if (duplicatePlans.isEmpty()) {
+                            Text("没有通过内容校验的重复文件。同大小不同内容不会列入。", color = MochiTheme.colorScheme.onSurfaceVariant)
                         }
+                        duplicatePlans.forEach { plan ->
+                            MochiListSection(header = "保留：${plan.keep.song.title}") {
+                                MochiListRow(title = plan.keep.song.title, subtitle = plan.keep.song.path, value = "保留")
+                                plan.extras.forEach { extra ->
+                                    MochiListRow(
+                                        title = extra.song.title,
+                                        subtitle = extra.song.path,
+                                        trailing = {
+                                            MochiSwitch(
+                                                checked = extra.song.id in selected,
+                                                onCheckedChange = { checked ->
+                                                    selected = if (checked) selected + extra.song.id else selected - extra.song.id
+                                                },
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        MochiButton(onClick = {
+                            val hide = duplicatePlans.flatMap { it.extras }.map { it.song }.filter { it.id in selected }
+                            onHideFromLibrary(hide)
+                            onMessage(if (hide.isEmpty()) "未选择任何文件" else "已从曲库隐藏 ${hide.size} 首，原始文件未删除")
+                            pending = null
+                        }) { Text("隐藏所选") }
                     }
-                    onMessage("已处理 $count 个文件")
-                    pending = null
-                }) { Text("确认") }
+                    else -> {
+                        val plan = if (action == "organize") organizePlan else renamePlan
+                        Text("将处理 ${plan?.items?.size ?: 0} 项，冲突 ${plan?.conflicts?.size ?: 0} 项。", color = MochiTheme.colorScheme.onSurface)
+                        plan?.items?.forEach { item ->
+                            Text("${item.source} → ${item.dest}", color = MochiTheme.colorScheme.onSurfaceVariant)
+                        }
+                        plan?.conflicts?.forEach { item ->
+                            Text("跳过 ${item.source}：${item.conflict}", color = MochiTheme.colorScheme.onSurfaceVariant)
+                        }
+                        MochiButton(onClick = {
+                            val result = FileTools.executePlan(plan ?: return@MochiButton)
+                            onMessage("成功 ${result.succeeded.size}，跳过 ${result.skipped.size}，失败 ${result.failed.size}")
+                            pending = null
+                        }) { Text("确认执行可移动项") }
+                    }
+                }
                 MochiButton(onClick = { pending = null }) { Text("取消") }
             }
         }
