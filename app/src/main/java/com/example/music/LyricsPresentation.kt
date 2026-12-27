@@ -9,9 +9,9 @@ import kotlin.math.min
  */
 object LyricsPresentation {
     const val ManualBrowsingDim = 0.52
-    const val FocusScale = 1.06
+    const val FocusScale = 1.00
     const val RestScale = 0.96
-    const val FocusFraction = 0.32f
+    const val FocusFraction = 0.34f
     const val ManualResumeMs = 3_500L
     const val SeekResumeMs = 220L
     const val InterludeGapMs = 3_000L
@@ -98,10 +98,7 @@ object LyricsPresentation {
         if (manualMode || !blurEnabled) return 0.0
         val safeDistance = max(0, distance)
         if (hasActiveLine && safeDistance == 0) return 0.0
-        if ((isPast && safeDistance >= 5) || (!isPast && safeDistance >= 8)) return 0.0
-        val effectiveDistance = if (hasActiveLine) max(1, safeDistance) else min(6, safeDistance + 1)
-        val radius = 0.45 + effectiveDistance * 0.48 + if (isPast) 0.25 else 0.0
-        return min(radius, 3.2)
+        return 0.0
     }
 
     fun rowScale(isFocused: Boolean, manualMode: Boolean = false): Double {

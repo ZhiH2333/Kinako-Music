@@ -69,7 +69,7 @@ data class AppSettings(
     val httpApiEnabled: Boolean = false,
     val httpApiLan: Boolean = false,
     val httpApiToken: String = "",
-    val visualizer: Boolean = false,
+    val visualizer: Boolean = true,
     val floatingLyrics: Boolean = false,
     val musicBrainz: Boolean = false,
     val chromecast: Boolean = false,
@@ -94,6 +94,9 @@ data class AppSettings(
     val reduceMotion: Boolean = false,
     val pinRelockSeconds: Int = 0,
     val dlnaCast: Boolean = false,
+    val dataSaver: Boolean = false,
+    val uiLanguage: String = "system",
+    val discoveryEnabled: Boolean = false,
 ) : Serializable
 
 data class PlayerState(
