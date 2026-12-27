@@ -41,6 +41,8 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "META-INF/DEPENDENCIES"
+            excludes += "kinako-grok/**"
+            excludes += "**/*.html"
         }
     }
 }
@@ -67,5 +69,10 @@ dependencies {
     implementation(libs.jcifs.ng)
     implementation(libs.mochi.compose)
     implementation(libs.mochi.icons)
+    implementation(project(":shared"))
+    debugImplementation(project(":provider-netease"))
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
