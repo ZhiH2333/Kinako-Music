@@ -1,0 +1,157 @@
+{
+  "generated_at_utc": "2026-12-27T07:01:27.305282+00:00",
+  "variant": "release",
+  "java": "openjdk version \"21.0.13.0.3\" 2026-10-24",
+  "archives": [
+    {
+      "path": "app/build/outputs/bundle/release/app-release.aab",
+      "exists": true,
+      "bytes": 42525156,
+      "sha256": "de3de2f2b5c8fffe5d83290cbe5d5679e74e5cde9832e8386b3f37dec82ab882",
+      "entry_count": 295,
+      "top20": [
+        {
+          "name": "base/dex/classes4.dex",
+          "compress_size": 4546569,
+          "file_size": 11409532,
+          "compress_type": 8
+        },
+        {
+          "name": "base/dex/classes.dex",
+          "compress_size": 4272059,
+          "file_size": 12272552,
+          "compress_type": 8
+        },
+        {
+          "name": "base/dex/classes2.dex",
+          "compress_size": 3633182,
+          "file_size": 9295748,
+          "compress_type": 8
+        },
+        {
+          "name": "base/dex/classes3.dex",
+          "compress_size": 3535811,
+          "file_size": 9759256,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/x86_64/libavcodec.so",
+          "compress_size": 3303673,
+          "file_size": 8710480,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/x86/libavcodec.so",
+          "compress_size": 2661497,
+          "file_size": 6607272,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/arm64-v8a/libavcodec.so",
+          "compress_size": 2629427,
+          "file_size": 5703968,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/armeabi-v7a/libavcodec.so",
+          "compress_size": 2587096,
+          "file_size": 5472676,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/x86/libass.so",
+          "compress_size": 1293474,
+          "file_size": 2991892,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/x86/libavformat.so",
+          "compress_size": 1266742,
+          "file_size": 2576576,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/x86_64/libass.so",
+          "compress_size": 1263869,
+          "file_size": 2914184,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/x86_64/libavformat.so",
+          "compress_size": 1233292,
+          "file_size": 2647768,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/arm64-v8a/libavformat.so",
+          "compress_size": 1187892,
+          "file_size": 2494664,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/armeabi-v7a/libavformat.so",
+          "compress_size": 1182188,
+          "file_size": 2201664,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/arm64-v8a/libass.so",
+          "compress_size": 1175993,
+          "file_size": 2663904,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/armeabi-v7a/libass.so",
+          "compress_size": 1124311,
+          "file_size": 2482748,
+          "compress_type": 8
+        },
+        {
+          "name": "base/root/org/bouncycastle/pqc/crypto/picnic/lowmcL5.bin.properties",
+          "compress_size": 749257,
+          "file_size": 752652,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/x86_64/libswscale.so",
+          "compress_size": 556694,
+          "file_size": 1656264,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/x86/libswscale.so",
+          "compress_size": 474337,
+          "file_size": 1319512,
+          "compress_type": 8
+        },
+        {
+          "name": "base/lib/arm64-v8a/libswscale.so",
+          "compress_size": 451741,
+          "file_size": 1125360,
+          "compress_type": 8
+        }
+      ],
+      "summary": {
+        "buckets": {
+          "dex": {
+            "compress": 15987621,
+            "raw": 42737088,
+            "count": 4
+          },
+          "other": {
+            "compress": 26473893,
+            "raw": 60136205,
+            "count": 291
+          }
+        },
+        "abi_compress": {}
+      },
+      "apkanalyzer": null
+    }
+  ],
+  "notes": [
+    "resources.arsc is the compiled resource table, not a language pack.",
+    "Universal APK size is not the same as a single-device download.",
+    "Unknown measurements stay unknown."
+  ]
+}

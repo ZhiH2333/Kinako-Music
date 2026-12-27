@@ -1,0 +1,33 @@
+ID	验收项	状态	实作位置	测试或命令	实际结果	证据路径	剩余风险
+A1	当前歌曲单路径	已实作待验	lyrics/LyricsCoordinator.kt；MainActivity.loadLyrics；MusicApplication	./gradlew :app:testDebugUnitTest	协调器成为正式入口；LyricsResolver 不再被 Activity 调用	docs/kinako-next.md	无真机切歌竞态录屏
+A2	本地与离线	已实作待验	LyricsCoordinator.readLocal；Settings dataSaver	JVM 本地优先仍由 preferLocalLyrics 覆盖	关闭联网时 coordinator 不发网络；锁定后不覆盖	app/src/test/java/com/example/music/LyricsLookupTest.kt	无真机断网重开
+A3	快慢来源竞速	通过	shared/LyricsRace.kt；MetadataRepository.fetchLyrics	./gradlew :shared:jvmTest	虚拟 150ms 快源先于 4s 慢源返回；失败源不阻塞	shared/src/commonTest/kotlin/com/example/music/shared/LyricsCoreTest.kt	虚拟时间，不是设备网络实测
+A4	缓存逐词往返	通过	shared/LyricsCacheCodec.kt；MetadataRepository cache	./gradlew :shared:jvmTest	words 往返保留；旧缓存缺 words 不假装逐字	shared jvmTest cacheRoundTripKeepsWordsAndDoesNotInventThem	无真机重开核对
+A5	三端偏移及排程	通过	shared/LyricsTimeline.kt；PlayerScreen；PlaybackService.publishLyrics	OffsetAndPlaybackTest；shared Offset15	-500/0/+500 分别在 4500/5000/5500 切到第二句	app/src/test/java/com/example/music/OffsetAndPlaybackTest.kt	锁屏实机延迟未测
+A6	时间分段量测	已实作待验	LyricsRace 虚拟测量	shared raceReturnsFastTrustedHitWithoutWaitingForSlowSource	虚拟快源未等待慢源；未做 100/1000/10000 真库 P95	docs/kinako-next.md	缺设备与大库实测
+B1	队列与单次书签跳转	已实作待验	PlayerScreen 书签单回调；QueueMatrixTest 保留	./gradlew :app:testDebugUnitTest	79 项含 QueueMatrix；书签点击只走 onSeekBookmark	app/src/test/java/com/example/music/QueueMatrixTest.kt	完整书签命名面板仍简
+B2	频谱生命周期	已实作待验	PlaybackService CMD_SPECTRUM；PcmAudioEngine 去装箱；SpectrumStage	SpectrumAnalyzerTest；OffsetAndPlaybackTest	捕获由视图+播放+偏好决定；暂停清帧	app/src/test/java/com/example/music/SpectrumAnalyzerTest.kt	无真机 PCM 通路
+B3	交叉淡化交接	已实作待验	PlaybackService.crossfadeLoop 50ms；独立 DSP/tap	代码路径	独立时钟、第二路独立处理器、交接 seek	playback/PlaybackService.kt	无双音重叠实听
+C1	主题统一	已实作待验	现有 MochiTheme；设置搜索与分组	assembleDebug	继续使用 Mochi 0.7.0	app-debug.apk	未做全页语义字体替换
+C2	字体及对比	已实作待验	系统字体回退；未打包整包中文字体	APK 条目检查	无 res/font 整包；HTML 试样未打进 APK	docs/evidence/size-after-debug.json	未做对比度仪器测量
+C3	播放页	已实作待验	PlayerScreen 顶栏来源/收起/更多；底部歌词/频谱/待播	compileDebugKotlin	去掉顶部分段与十二项歌词菜单	PlayerScreen.kt	无 320/390/840 截图
+C4	Live Lyrics	已实作待验	LyricsPresentation 焦点 0.34、1.00/0.96、关闭逐行 blur；普通 LRC 整句高亮	LyricsPresentationTest	参数测试已按新规格更新并通过	LyricsPresentationTest.kt	无实机滚动录屏；逐词仍按字宽近似
+C5	设置功能	已实作待验	SettingsScreen 搜索、语言、减少动态、省流量、探索开关	assembleDebug	开关写入 DataStore 并有执行端	SettingsStore.kt	未逐项真机切换
+C6	Hero及多尺寸验证	受阻	既有 now-art 共享元素保留	adb devices -l	无设备，无法截图或录屏	docs/kinako-next.md	缺模拟器与真机
+D1	同条件基线	通过	tools/size-report.py	assembleDebug 后 size-report	基线 debug APK 81429831 bytes	docs/evidence/size-baseline.json	仅 debug 可与修改后 debug 对比
+D2	体积排行	通过	size-report 前 20 与 ABI	size-report.py	native lib 压缩后 57112008 bytes，为最大项	docs/evidence/size-baseline.json	未生成单设备 split APK
+D3	语言与占位	已实作待验	values、values-en、values-zh-rTW、values-zh-rHK	assembleDebug	补繁中港/台资源；大量界面字仍硬编码	app/src/main/res	未完成全量 stringResource 迁移
+D4	字体回退	已实作待验	未把试样字体打进 APK	ZIP 检查	无新增 TTF/OTF	docs/evidence/size-after-debug.json	未提供可下载完整字库包
+D5	原生库及快取	已实作待验	保留全部 ABI 与 FFmpeg；生成 AAB	bundleRelease	AAB 42525156 bytes；未删 .so	docs/evidence/size-after-aab.json	未做按 ABI 安装实测
+D6	体积对照与回归检查	通过	docs/size-before-after.md	同工具 debug 对照	debug 81429831 → 81534614，净增 104783	docs/size-before-after.md	新功能导致总量上升
+E1	KMP正式接线	已实作待验	:shared LyricsTimeline/Parser 被 Songs.kt 与播放路径引用	compileDebugKotlin	Android 正式代码引用 shared	Songs.kt	未编译 Apple target
+E2	共用测试	通过	shared/src/commonTest	./gradlew :shared:jvmTest	9 tests, 0 failures	shared/build/reports/tests/jvmTest	仅 JVM，无 iOS
+E3	Activity职责拆分	已实作待验	LyricsCoordinator 从 Activity 接走加载	代码	歌词加载不再在 Activity 内偏移/三路等待	LyricsCoordinator.kt	MainActivity 仍偏长
+F1	多来源搜索	已实作待验	providers/AndroidProviders.kt；DiscoveryScreen	assembleDebug	本机/NAS/NCS 注册，失败隔离	DiscoveryScreen.kt	无远程曲库实测
+F2	歌单配对	通过	shared/PlaylistSnapshot.kt	shared jvmTest snapshotKeepsDuplicatesAndOrder	保留重复与顺序；Live/Remix 不静默配对	LyricsCoreTest.kt	无真机导入器全流程录屏
+F3	网易云隔离	通过	provider-netease；debug/release loader	release APK dex 检查	release 不含 NeteaseExperimentalProvider；debug 含且默认停用	docs/kinako-next.md	无官方授权，线上能力受阻
+F4	NCS书签	已实作待验	DiscoveryScreen NCS 书签；本地 JSON	assembleDebug	只接受 ncs.io https，不抓页不下载	DiscoveryScreen.kt	无真机外开
+F5	离线精选	通过	shared/LocalCuration.kt；首页探索入口	shared jvmTest curationHidesEmptyShelvesAndHonorsRejects	空架隐藏，拒绝项排除	LyricsCoreTest.kt	无真机推荐架截图
+G1	构建及测试报告	通过	Gradle	testDebugUnitTest lintDebug assembleDebug assembleRelease	app 79/0/0/0；shared 9/0/0/0；lint 0 error	app/build/reports	connectedAndroidTest 无设备未跑
+G2	完整演示	受阻	演示路径依赖真机	adb devices -l	设备列表为空	docs/kinako-next.md	无真机、无 KVM
+G3	差异与交付检查	通过	git diff --check	git diff --check	无空白错误	git status	尚未把 APK 提交进仓库
